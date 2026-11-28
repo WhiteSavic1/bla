@@ -728,6 +728,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       deletedIdsRef.current.add(id);
       lastLocalMutationAtRef.current = Date.now();
       syncVersionRef.current += 1;
+      try {
+        const arr = Array.from(deletedIdsRef.current).slice(-500);
+        localStorage.setItem("satir_arasi_deleted_ids_v1", JSON.stringify(arr));
+      } catch {
+        // ignore storage errors
+      }
     }
   };
   const lastLocalMutationAtRef = useRef<number>(0);
@@ -899,7 +905,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         !active ||
         inFlightSyncsRef.current > 0 ||
         pendingSyncBodyRef.current !== null ||
-        Date.now() - lastLocalMutationAtRef.current < 1200
+        Date.now() - lastLocalMutationAtRef.current < 3500
       ) {
         return;
       }
@@ -928,7 +934,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           syncVersionRef.current !== startVersion ||
           inFlightSyncsRef.current > 0 ||
           pendingSyncBodyRef.current !== null ||
-          Date.now() - lastLocalMutationAtRef.current < 1200
+          Date.now() - lastLocalMutationAtRef.current < 3500
         ) {
           return;
         }
@@ -1321,6 +1327,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           )
         );
       }
+      const delRaw = localStorage.getItem("satir_arasi_deleted_ids_v1");
+      if (delRaw) {
+        const delIds: string[] = JSON.parse(delRaw);
+        if (Array.isArray(delIds)) {
+          delIds.forEach((id) => {
+            if (typeof id === "string" && id) deletedIdsRef.current.add(id);
+          });
+        }
+      }
     } catch {
       // ignore storage errors
     } finally {
@@ -1407,6 +1422,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }
         syncVersionRef.current += 1;
         lastLocalMutationAtRef.current = Date.now();
+        remoteHashesRef.current = {};
         const payload = JSON.stringify({
           ...deltaBody,
           ...(deletedIdsRef.current.size > 0
@@ -2313,11 +2329,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setFriendRequests((prev) => {
       const next = [req, ...prev];
       const apiBase = activeApiUrl || fallbackApiUrl || "";
+      lastLocalMutationAtRef.current = Date.now();
+      syncVersionRef.current += 1;
+      inFlightSyncsRef.current += 1;
       fetch(`${apiBase}/api/sync`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ friendRequests: next }),
-      }).catch(() => {});
+      })
+        .catch(() => {})
+        .finally(() => {
+          inFlightSyncsRef.current = Math.max(0, inFlightSyncsRef.current - 1);
+        });
       return next;
     });
     const target = users.find((u) => u.id === userId);
@@ -2402,11 +2425,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         r.id === requestId ? { ...r, status: "ACCEPTED" as const } : r
       );
       const apiBase = activeApiUrl || fallbackApiUrl || "";
+      lastLocalMutationAtRef.current = Date.now();
+      syncVersionRef.current += 1;
+      inFlightSyncsRef.current += 1;
       fetch(`${apiBase}/api/sync`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ friendRequests: next }),
-      }).catch(() => {});
+      })
+        .catch(() => {})
+        .finally(() => {
+          inFlightSyncsRef.current = Math.max(0, inFlightSyncsRef.current - 1);
+        });
       return next;
     });
     setFriendIds((prev) => (prev.includes(otherId) ? prev : [...prev, otherId]));
@@ -2433,11 +2463,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             ...prev,
           ];
       const apiBase = activeApiUrl || fallbackApiUrl || "";
+      lastLocalMutationAtRef.current = Date.now();
+      syncVersionRef.current += 1;
+      inFlightSyncsRef.current += 1;
       fetch(`${apiBase}/api/sync`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ conversations: next }),
-      }).catch(() => {});
+      })
+        .catch(() => {})
+        .finally(() => {
+          inFlightSyncsRef.current = Math.max(0, inFlightSyncsRef.current - 1);
+        });
       return next;
     });
     showToast("Arkadaşlık isteği kabul edildi!");
@@ -2483,6 +2520,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   };
 
   const removeFriend = (userId: string) => {
+    friendRequests
+      .filter(
+        (r) =>
+          r.status === "ACCEPTED" &&
+          ((r.fromUserId === currentUser.id && r.toUserId === userId) ||
+            (r.toUserId === currentUser.id && r.fromUserId === userId))
+      )
+      .forEach((r) => markDeletedId(r.id));
     setFriendIds((prev) => prev.filter((id) => id !== userId));
     setCloseFriendIds((prev) => prev.filter((id) => id !== userId));
     setFriendRequests((prev) =>
@@ -3422,11 +3467,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return { ...c, memberIds: merged };
       });
       const apiBase = activeApiUrl || fallbackApiUrl || "";
+      lastLocalMutationAtRef.current = Date.now();
+      syncVersionRef.current += 1;
+      inFlightSyncsRef.current += 1;
       fetch(`${apiBase}/api/sync`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ conversations: next }),
-      }).catch(() => {});
+      })
+        .catch(() => {})
+        .finally(() => {
+          inFlightSyncsRef.current = Math.max(0, inFlightSyncsRef.current - 1);
+        });
       return next;
     });
     showToast("Grup üyeleri güncellendi.");

@@ -52,6 +52,8 @@ function mergeConversations(
           prev.status === "ACTIVE" || c.status === "ACTIVE"
             ? "ACTIVE"
             : c.status || prev.status,
+        pinnedMessage:
+          c.pinnedMessage !== undefined ? c.pinnedMessage : prev.pinnedMessage,
         messages: mergedMsgs,
       });
     }
@@ -95,12 +97,15 @@ function mergePosts(
       const mergedHighlights = mergeById(prevHighlights, incHighlights).filter(
         (h) => h?.id && !deletedSet.has(h.id)
       );
+      const prevRepostedBy = Array.isArray(prev.repostedBy)
+        ? (prev.repostedBy as string[])
+        : [];
       const incRepostedBy = Array.isArray(p.repostedBy)
         ? (p.repostedBy as string[])
         : [];
-      const cleanedRepostedBy = Array.from(new Set(incRepostedBy)).filter(
-        (uid) => !deletedSet.has(`unrepost:${p.id}:${uid}`)
-      );
+      const cleanedRepostedBy = Array.from(
+        new Set([...prevRepostedBy, ...incRepostedBy])
+      ).filter((uid) => !deletedSet.has(`unrepost:${p.id}:${uid}`));
       map.set(p.id, {
         ...prev,
         ...p,
