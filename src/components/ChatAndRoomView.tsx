@@ -34,6 +34,9 @@ import {
   BookmarkPlus,
   History,
   UserPlus,
+  Radio,
+  RefreshCw,
+  Sparkles,
 } from "lucide-react";
 import { useApp } from "@/context/AppContext";
 import { AudioDeviceSelector } from "@/components/AudioDeviceSelector";
@@ -74,6 +77,8 @@ export function ChatAndRoomView() {
     addMembersToGroup,
     updateGroupAvatar,
     deleteConversation,
+    isConversationHiddenForMe,
+    getVisibleMessagesForMe,
     sendChatMessage,
     editChatMessage,
     deleteChatMessage,
@@ -104,6 +109,12 @@ export function ChatAndRoomView() {
     skipRoomTrack,
     roomPlayMode,
     setRoomPlayMode,
+    roomAutoRadio,
+    setRoomAutoRadio,
+    roomRecommendedTracks,
+    roomRecommendationsLoading,
+    refreshRoomRecommendations,
+    saveRecommendedPlaylist,
     playlists,
     addTrackToPlaylist,
     volume,
@@ -329,6 +340,7 @@ export function ChatAndRoomView() {
       const otherId = getOtherPeerId(c);
       return !blockedUserIds.includes(otherId);
     })
+    .filter((c) => !isConversationHiddenForMe(c))
     .sort((a, b) => getConvLastActivityMs(b) - getConvLastActivityMs(a));
 
   const activeConv =
@@ -981,8 +993,10 @@ export function ChatAndRoomView() {
                           </div>
                         </div>
                         <div className="truncate text-[11px] text-gray-400">
-                          {conv.messages[conv.messages.length - 1]?.body ||
-                            "Sohbet"}
+                          {(() => {
+                            const vis = getVisibleMessagesForMe(conv);
+                            return vis[vis.length - 1]?.body || "Sohbet";
+                          })()}
                         </div>
                       </div>
                     </button>
@@ -1256,7 +1270,7 @@ export function ChatAndRoomView() {
                   }}
                   className="flex-1 min-h-0 overflow-y-auto p-4"
                 >
-                {activeConv.messages
+                {getVisibleMessagesForMe(activeConv)
                   .filter((m) => !blockedUserIds.includes(m.senderId))
                   .map((m, idx, filteredMsgs) => {
                   const isMe = m.senderId === currentUser.id;
@@ -2469,45 +2483,76 @@ export function ChatAndRoomView() {
               </div>
             )}
 
-            {/* Çalma Modu: Sırayla / Karışık / Manuel */}
+            {/* Çalma Modu: Sırayla / Karışık / Manuel + Oto-Radyo */}
             {isJoinedRoom && (
-              <div className="grid grid-cols-3 gap-1 rounded-xl border border-white/10 bg-[#0F1115]/80 p-1">
-                <button
-                  type="button"
-                  onClick={() => setRoomPlayMode("SEQUENTIAL")}
-                  className={`flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-medium transition ${
-                    roomPlayMode === "SEQUENTIAL"
-                      ? "bg-emerald-500 text-black font-semibold"
-                      : "text-gray-300 hover:bg-white/5"
-                  }`}
-                >
-                  <ListOrdered className="h-3.5 w-3.5" />
-                  <span>Sırayla</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setRoomPlayMode("SHUFFLE")}
-                  className={`flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-medium transition ${
-                    roomPlayMode === "SHUFFLE"
-                      ? "bg-emerald-500 text-black font-semibold"
-                      : "text-gray-300 hover:bg-white/5"
-                  }`}
-                >
-                  <Shuffle className="h-3.5 w-3.5" />
-                  <span>Karışık</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setRoomPlayMode("MANUAL")}
-                  className={`flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-medium transition ${
-                    roomPlayMode === "MANUAL"
-                      ? "bg-emerald-500 text-black font-semibold"
-                      : "text-gray-300 hover:bg-white/5"
-                  }`}
-                >
-                  <MousePointerClick className="h-3.5 w-3.5" />
-                  <span>Manuel</span>
-                </button>
+              <div className="space-y-1.5">
+                <div className="grid grid-cols-3 gap-1 rounded-xl border border-white/10 bg-[#0F1115]/80 p-1">
+                  <button
+                    type="button"
+                    onClick={() => setRoomPlayMode("SEQUENTIAL")}
+                    className={`flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-medium transition ${
+                      roomPlayMode === "SEQUENTIAL"
+                        ? "bg-emerald-500 text-black font-semibold"
+                        : "text-gray-300 hover:bg-white/5"
+                    }`}
+                  >
+                    <ListOrdered className="h-3.5 w-3.5" />
+                    <span>Sırayla</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRoomPlayMode("SHUFFLE")}
+                    className={`flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-medium transition ${
+                      roomPlayMode === "SHUFFLE"
+                        ? "bg-emerald-500 text-black font-semibold"
+                        : "text-gray-300 hover:bg-white/5"
+                    }`}
+                  >
+                    <Shuffle className="h-3.5 w-3.5" />
+                    <span>Karışık</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRoomPlayMode("MANUAL")}
+                    className={`flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-medium transition ${
+                      roomPlayMode === "MANUAL"
+                        ? "bg-emerald-500 text-black font-semibold"
+                        : "text-gray-300 hover:bg-white/5"
+                    }`}
+                  >
+                    <MousePointerClick className="h-3.5 w-3.5" />
+                    <span>Manuel</span>
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-[#0F1115]/80 px-2.5 py-1.5">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <Radio
+                      className={`h-3.5 w-3.5 shrink-0 ${
+                        roomAutoRadio ? "text-emerald-400" : "text-gray-500"
+                      }`}
+                    />
+                    <span className="truncate text-[11px] text-gray-300">
+                      Sıra bitince önerilen çalsın
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setRoomAutoRadio(!roomAutoRadio)}
+                    className={`shrink-0 rounded-lg px-2 py-0.5 text-[10px] font-semibold transition ${
+                      roomAutoRadio
+                        ? "bg-emerald-500 text-black"
+                        : "bg-white/10 text-gray-300 hover:bg-white/20"
+                    }`}
+                  >
+                    {roomAutoRadio ? "Açık" : "Kapalı"}
+                  </button>
+                </div>
+                <div className="px-1 text-[10px] text-gray-500">
+                  Kısayollar: <span className="text-gray-400">Alt+P</span> Durdur/Başlat ·{" "}
+                  <span className="text-gray-400">Alt+B / Alt+N</span> Önceki/Sonraki ·{" "}
+                  <span className="text-gray-400">Medya Tuşları</span> alttab&apos;da aktif
+                </div>
               </div>
             )}
 
@@ -2581,6 +2626,82 @@ export function ChatAndRoomView() {
                 </div>
               )}
             </div>
+
+            {/* Şarkıya Göre Otomatik Önerilen Müzik Listesi */}
+            {isJoinedRoom && listeningRoom.currentTrack && (
+              <div className="rounded-xl border border-emerald-500/20 bg-[#0F1115]/85 p-3 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <span className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-300">
+                    <Sparkles className="h-3.5 w-3.5" />
+                    <span>Önerilen Müzik Listesi ({roomRecommendedTracks.length})</span>
+                  </span>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => refreshRoomRecommendations()}
+                      disabled={roomRecommendationsLoading}
+                      title="Önerileri Yenile"
+                      className="rounded-md bg-white/10 p-1 text-gray-300 hover:bg-white/20 hover:text-white disabled:opacity-40"
+                    >
+                      <RefreshCw
+                        className={`h-3 w-3 ${
+                          roomRecommendationsLoading ? "animate-spin" : ""
+                        }`}
+                      />
+                    </button>
+                    {roomRecommendedTracks.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => saveRecommendedPlaylist()}
+                        className="flex items-center gap-1 rounded-md bg-emerald-500/20 px-2 py-1 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-500/30 transition"
+                      >
+                        <BookmarkPlus className="h-3 w-3" />
+                        <span>Listelerime Ekle</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {roomRecommendationsLoading && roomRecommendedTracks.length === 0 ? (
+                  <p className="text-[11px] text-gray-400">
+                    Şarkıya göre öneriler hazırlanıyor...
+                  </p>
+                ) : roomRecommendedTracks.length === 0 ? (
+                  <p className="text-[11px] text-gray-500">
+                    Henüz önerilen şarkı bulunamadı.
+                  </p>
+                ) : (
+                  <div className="max-h-44 overflow-y-auto space-y-1 pr-0.5">
+                    {roomRecommendedTracks.map((rt, rIdx) => (
+                      <div
+                        key={`rec_${rt.id}_${rIdx}`}
+                        className="flex items-center gap-1.5 rounded-lg bg-white/5 px-2 py-1 text-[11px] text-gray-200 hover:bg-emerald-500/15 transition"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => playTrackInRoom(rt)}
+                          title="Hemen Çal"
+                          className="flex flex-1 items-center gap-1.5 min-w-0 text-left hover:text-emerald-200"
+                        >
+                          <Play className="h-3 w-3 shrink-0 text-emerald-400" />
+                          <span className="truncate">
+                            {rt.title}
+                            {rt.artist ? ` — ${rt.artist}` : ""}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => addToRoomQueue(rt)}
+                          title="Sıraya Ekle"
+                          className="shrink-0 rounded p-1 text-gray-400 hover:bg-white/10 hover:text-emerald-300"
+                        >
+                          <Plus className="h-3 w-3" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
       </div>
     </div>

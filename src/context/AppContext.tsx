@@ -291,6 +291,8 @@ interface AppContextValue {
   addMembersToGroup: (convId: string, newMemberIds: string[]) => void;
   updateGroupAvatar: (convId: string, avatarUrl: string) => void;
   deleteConversation: (convId: string) => void;
+  isConversationHiddenForMe: (conv: Conversation) => boolean;
+  getVisibleMessagesForMe: (conv: Conversation) => ChatMessage[];
   acceptConversation: (convId: string) => void;
   rejectConversation: (convId: string) => void;
   sendChatMessage: (
@@ -337,6 +339,12 @@ interface AppContextValue {
   setAudioInputDeviceId: (id: string) => void;
   audioOutputDeviceId: string;
   setAudioOutputDeviceId: (id: string) => void;
+  roomAutoRadio: boolean;
+  setRoomAutoRadio: (v: boolean) => void;
+  roomRecommendedTracks: TrackInfo[];
+  roomRecommendationsLoading: boolean;
+  refreshRoomRecommendations: () => Promise<void>;
+  saveRecommendedPlaylist: () => void;
 
   // Toast feedback
   toastMessage: string | null;
@@ -520,6 +528,38 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       // ignore
     }
   };
+
+  const [roomAutoRadio, setRoomAutoRadioState] = useState<boolean>(() => {
+    if (typeof window === "undefined") return true;
+    try {
+      const saved = localStorage.getItem("satir_arasi_room_autoradio_v1");
+      return saved === null ? true : saved === "true";
+    } catch {
+      return true;
+    }
+  });
+  const roomAutoRadioRef = useRef<boolean>(roomAutoRadio);
+  roomAutoRadioRef.current = roomAutoRadio;
+
+  const setRoomAutoRadio = (v: boolean) => {
+    setRoomAutoRadioState(v);
+    roomAutoRadioRef.current = v;
+    try {
+      localStorage.setItem("satir_arasi_room_autoradio_v1", String(v));
+    } catch {
+      // ignore
+    }
+    showToast(
+      v
+        ? "Oto-Radyo açıldı: Sıra bitince benzer şarkılar otomatik çalacak."
+        : "Oto-Radyo kapatıldı."
+    );
+  };
+
+  const [roomRecommendedTracks, setRoomRecommendedTracks] = useState<TrackInfo[]>([]);
+  const roomRecommendedTracksRef = useRef<TrackInfo[]>([]);
+  roomRecommendedTracksRef.current = roomRecommendedTracks;
+  const [roomRecommendationsLoading, setRoomRecommendationsLoading] = useState(false);
 
   const toggleLoop = () => {
     setIsLooping((prev) => {
@@ -1040,10 +1080,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           });
         }
         if (Array.isArray(remote.conversations)) {
-          lastSyncedPerKeyRef.current.conversations = JSON.stringify(
-            remote.conversations
+          const del = deletedIdsRef.current;
+          const cleaned = dedupeConversationsClient(
+            (remote.conversations as Conversation[])
+              .filter((c) => c?.id && !del.has(c.id))
+              .map((c) => ({
+                ...c,
+                messages: (c.messages || []).filter((m) => m?.id && !del.has(m.id)),
+              }))
           );
-          setConversations(remote.conversations);
+          lastSyncedPerKeyRef.current.conversations = JSON.stringify(cleaned);
+          setConversations(cleaned);
         }
         if (Array.isArray(remote.reports)) {
           lastSyncedPerKeyRef.current.reports = JSON.stringify(remote.reports);
@@ -2491,7 +2538,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           )
         : [
             {
-              id: `conv_${Date.now()}`,
+              id: getCanonicalDmId(currentUser.id, otherId),
               peerId: otherId,
               memberIds: [currentUser.id, otherId],
               status: "ACTIVE" as const,
@@ -2532,10 +2579,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     missing.forEach((fid) => autoEnsuredFriendDmRef.current.add(fid));
     setConversations((prev) => {
       const toAdd: Conversation[] = [];
-      missing.forEach((fid, idx) => {
+      missing.forEach((fid) => {
         if (!prev.some((c) => isMyDirectConvWith(c, currentUser.id, fid))) {
           toAdd.push({
-            id: `conv_${Date.now()}_${idx}`,
+            id: getCanonicalDmId(currentUser.id, fid),
             peerId: fid,
             memberIds: [currentUser.id, fid],
             status: "ACTIVE",
@@ -3392,6 +3439,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       isMyDirectConvWith(c, currentUser.id, peerId)
     );
     if (existing) {
+      unhideConversationForMe(existing.id);
       setActiveConversationId(existing.id);
       setActiveSection("CHAT");
       showToast("Bu kişiyle zaten bir sohbetin var.");
@@ -3399,7 +3447,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
 
     const newConv: Conversation = {
-      id: `conv_${Date.now()}`,
+      id: getCanonicalDmId(currentUser.id, peerId),
       peerId,
       memberIds: [currentUser.id, peerId],
       status: "PENDING",
@@ -3429,6 +3477,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       isMyDirectConvWith(c, currentUser.id, peerId)
     );
     if (existing) {
+      unhideConversationForMe(existing.id);
       setActiveConversationId(existing.id);
       setActiveSection("CHAT");
       return;
@@ -3436,7 +3485,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
     const areFriends = effectiveFriendIds.includes(peerId);
     const newConv: Conversation = {
-      id: `conv_${Date.now()}`,
+      id: getCanonicalDmId(currentUser.id, peerId),
       peerId,
       memberIds: [currentUser.id, peerId],
       status: areFriends ? "ACTIVE" : "PENDING",
@@ -3534,13 +3583,149 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     showToast(avatarUrl ? "Grup fotoğrafı güncellendi!" : "Grup fotoğrafı kaldırıldı.");
   };
 
+  type HiddenConvEntry = {
+    msgCount: number;
+    lastMsgId: string | null;
+    clearedBeforeIdx: number;
+    hidden: boolean;
+  };
+  const [hiddenConvMap, setHiddenConvMap] = useState<Record<string, HiddenConvEntry>>({});
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !currentUser.id || currentUser.id === "u_me") {
+      setHiddenConvMap({});
+      return;
+    }
+    try {
+      const raw = localStorage.getItem(`satir_arasi_hidden_convs_${currentUser.id}`);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") {
+          setHiddenConvMap(parsed);
+          return;
+        }
+      }
+    } catch {
+      // ignore
+    }
+    setHiddenConvMap({});
+  }, [currentUser.id]);
+
+  const persistHiddenConvMap = (next: Record<string, HiddenConvEntry>) => {
+    if (typeof window === "undefined" || !currentUser.id || currentUser.id === "u_me") return;
+    try {
+      localStorage.setItem(`satir_arasi_hidden_convs_${currentUser.id}`, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+  };
+
+  const getCanonicalDmId = (u1: string, u2: string): string =>
+    `dm_${[u1, u2].sort().join("__")}`;
+
+  const getConvHiddenKey = (conv: Conversation): string => {
+    if (!conv.isGroup) {
+      const members = (conv.memberIds || []).filter(Boolean);
+      const pair =
+        members.length === 2
+          ? members
+          : conv.initiatorId && conv.peerId && conv.initiatorId !== conv.peerId
+          ? [conv.initiatorId, conv.peerId]
+          : [];
+      if (pair.length === 2) return getCanonicalDmId(pair[0], pair[1]);
+    }
+    return conv.id;
+  };
+
+  const dedupeConversationsClient = (list: Conversation[]): Conversation[] => {
+    const map = new Map<string, Conversation>();
+    for (const c of list) {
+      if (!c?.id) continue;
+      const key = getConvHiddenKey(c);
+      const prev = map.get(key);
+      if (!prev) {
+        map.set(key, { ...c, id: key });
+      } else {
+        const msgMap = new Map<string, ChatMessage>();
+        (prev.messages || []).forEach((m) => {
+          if (m?.id) msgMap.set(m.id, m);
+        });
+        (c.messages || []).forEach((m) => {
+          if (!m?.id) return;
+          const pm = msgMap.get(m.id);
+          msgMap.set(m.id, pm ? { ...pm, ...m } : m);
+        });
+        map.set(key, {
+          ...prev,
+          ...c,
+          id: key,
+          status:
+            prev.status === "ACTIVE" || c.status === "ACTIVE"
+              ? "ACTIVE"
+              : c.status || prev.status,
+          pinnedMessage:
+            c.pinnedMessage !== undefined ? c.pinnedMessage : prev.pinnedMessage,
+          messages: Array.from(msgMap.values()),
+        });
+      }
+    }
+    return Array.from(map.values());
+  };
+
+  const unhideConversationForMe = (convId: string) => {
+    const conv = conversations.find((c) => c.id === convId);
+    const key = conv ? getConvHiddenKey(conv) : convId;
+    setHiddenConvMap((prev) => {
+      const entry = prev[key] || prev[convId];
+      if (!entry || !entry.hidden) return prev;
+      const next = { ...prev, [key]: { ...entry, hidden: false } };
+      persistHiddenConvMap(next);
+      return next;
+    });
+  };
+
+  const isConversationHiddenForMe = (conv: Conversation): boolean => {
+    const key = getConvHiddenKey(conv);
+    const entry = hiddenConvMap[key] || hiddenConvMap[conv.id];
+    if (!entry || !entry.hidden) return false;
+    const msgs = conv.messages || [];
+    const lastId = msgs[msgs.length - 1]?.id || null;
+    if (msgs.length > entry.msgCount || (lastId && lastId !== entry.lastMsgId)) {
+      return false;
+    }
+    return true;
+  };
+
+  const getVisibleMessagesForMe = (conv: Conversation): ChatMessage[] => {
+    const msgs = conv.messages || [];
+    const key = getConvHiddenKey(conv);
+    const entry = hiddenConvMap[key] || hiddenConvMap[conv.id];
+    if (!entry || entry.clearedBeforeIdx <= 0) return msgs;
+    return msgs.slice(entry.clearedBeforeIdx);
+  };
+
   const deleteConversation = (convId: string) => {
-    markDeletedId(convId);
-    setConversations((prev) => prev.filter((c) => c.id !== convId));
+    const conv = conversations.find((c) => c.id === convId);
+    const key = conv ? getConvHiddenKey(conv) : convId;
+    const msgs = conv?.messages || [];
+    const lastMsgId = msgs[msgs.length - 1]?.id || null;
+    setHiddenConvMap((prev) => {
+      const next: Record<string, HiddenConvEntry> = {
+        ...prev,
+        [key]: {
+          msgCount: msgs.length,
+          lastMsgId,
+          clearedBeforeIdx: msgs.length,
+          hidden: true,
+        },
+      };
+      persistHiddenConvMap(next);
+      return next;
+    });
     if (activeConversationId === convId) {
       setActiveConversationId(null);
     }
-    showToast("Sohbet silindi.");
+    showToast("Sohbet gizlendi (yeni mesaj gelirse tekrar görünür).");
   };
 
   const acceptConversation = (convId: string) => {
@@ -4088,8 +4273,39 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   };
 
   const skipRoomTrack = (autoAdvance = false) => {
+    let usedRecommended = false;
     updateRoomAndSync((prev) => {
       if (prev.queue.length === 0) {
+        if (autoAdvance && roomPlayMode === "MANUAL") {
+          audioEngine.stop();
+          return { ...prev, isPlaying: false };
+        }
+        if (roomAutoRadioRef.current && roomRecommendedTracksRef.current.length > 0) {
+          const nextTrack = roomRecommendedTracksRef.current[0];
+          usedRecommended = true;
+          if (prev.isPlaying || !autoAdvance) {
+            if (hasExternalEmbed(nextTrack.url, nextTrack.title, nextTrack.previewUrl)) {
+              audioEngine.stop();
+            } else {
+              audioEngine.start(
+                nextTrack.synthMood || "night",
+                (volume / 100) * 0.25,
+                nextTrack.title
+              );
+            }
+          }
+          return {
+            ...prev,
+            isPlaying: true,
+            history: prev.currentTrack
+              ? [...(prev.history || []).slice(-29), prev.currentTrack]
+              : prev.history || [],
+            currentTrack: nextTrack,
+            positionSec: 0,
+            positionUpdatedAt: Date.now(),
+            seekNonce: (prev.seekNonce || 0) + 1,
+          };
+        }
         if (autoAdvance) {
           audioEngine.stop();
           return { ...prev, isPlaying: false };
@@ -4129,7 +4345,184 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         seekNonce: (prev.seekNonce || 0) + 1,
       };
     }, true);
+    if (usedRecommended) {
+      setRoomRecommendedTracks((prev) => prev.slice(1));
+    }
   };
+
+  const refreshRoomRecommendations = async () => {
+    const cur = listeningRoom.currentTrack;
+    if (!cur) {
+      setRoomRecommendedTracks([]);
+      return;
+    }
+    setRoomRecommendationsLoading(true);
+    try {
+      const apiBase = activeApiUrl || fallbackApiUrl || "";
+      const seed = cur.artist?.trim()
+        ? `${cur.artist.trim()} şarkıları`
+        : `${cur.title.trim()}`;
+      const res = await fetch(
+        `${apiBase}/api/music-search?q=${encodeURIComponent(seed)}`,
+        { cache: "no-store" }
+      );
+      let results: TrackInfo[] = [];
+      if (res.ok) {
+        const data = (await res.json()) as { tracks?: TrackInfo[] };
+        if (Array.isArray(data.tracks)) results = data.tracks;
+      }
+      if (results.length < 4 && cur.title) {
+        const res2 = await fetch(
+          `${apiBase}/api/music-search?q=${encodeURIComponent(cur.title.trim())}`,
+          { cache: "no-store" }
+        );
+        if (res2.ok) {
+          const data2 = (await res2.json()) as { tracks?: TrackInfo[] };
+          if (Array.isArray(data2.tracks)) {
+            results = [...results, ...data2.tracks];
+          }
+        }
+      }
+      const norm = (s?: string) => (s || "").trim().toLowerCase();
+      const excludeKeys = new Set<string>();
+      excludeKeys.add(`${norm(cur.title)}|${norm(cur.artist)}`);
+      (listeningRoom.queue || []).forEach((q) =>
+        excludeKeys.add(`${norm(q.title)}|${norm(q.artist)}`)
+      );
+      (listeningRoom.history || []).slice(-15).forEach((h) =>
+        excludeKeys.add(`${norm(h.title)}|${norm(h.artist)}`)
+      );
+      const seen = new Set<string>();
+      const filtered: TrackInfo[] = [];
+      for (const t of results) {
+        const k = `${norm(t.title)}|${norm(t.artist)}`;
+        if (!t.title || excludeKeys.has(k) || seen.has(k)) continue;
+        seen.add(k);
+        filtered.push(t);
+        if (filtered.length >= 10) break;
+      }
+      setRoomRecommendedTracks(filtered);
+    } catch {
+      // ignore network errors
+    } finally {
+      setRoomRecommendationsLoading(false);
+    }
+  };
+
+  const lastRecTrackIdRef = useRef<string>("");
+  useEffect(() => {
+    const curId = listeningRoom.currentTrack?.id || "";
+    if (!curId || !effectiveJoinedRoomConvId) {
+      if (!curId) setRoomRecommendedTracks([]);
+      return;
+    }
+    if (curId !== lastRecTrackIdRef.current || roomRecommendedTracks.length === 0) {
+      lastRecTrackIdRef.current = curId;
+      refreshRoomRecommendations();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [listeningRoom.currentTrack?.id, effectiveJoinedRoomConvId]);
+
+  const saveRecommendedPlaylist = () => {
+    const cur = listeningRoom.currentTrack;
+    const allTracks = [
+      ...(cur ? [cur] : []),
+      ...roomRecommendedTracks,
+    ].filter(
+      (t, idx, arr) =>
+        arr.findIndex((x) => x.id === t.id || x.title === t.title) === idx
+    );
+    if (allTracks.length === 0) {
+      showToast("Kaydedilecek önerilen şarkı bulunamadı.");
+      return;
+    }
+    const title = cur
+      ? `${cur.title} — Önerilen Radyo`
+      : "Dinleme Odası Önerilen Liste";
+    createPlaylist(
+      title,
+      "Dinleme Odası tarafından dinlenilen şarkıya göre otomatik oluşturuldu.",
+      allTracks
+    );
+  };
+
+  const shortcutActionsRef = useRef({
+    hasRoom: false,
+    hasGlobal: false,
+    toggleRoomPlay: () => {},
+    skipRoomTrack: () => {},
+    prevRoomTrack: () => {},
+    toggleGlobalPlay: () => {},
+    nextGlobalTrack: () => {},
+    prevGlobalTrack: () => {},
+  });
+  shortcutActionsRef.current = {
+    hasRoom: Boolean(effectiveJoinedRoomConvId && listeningRoom.currentTrack),
+    hasGlobal: Boolean(globalTrack),
+    toggleRoomPlay: () => toggleRoomPlay(),
+    skipRoomTrack: () => skipRoomTrack(false),
+    prevRoomTrack: () => prevRoomTrack(),
+    toggleGlobalPlay: () => toggleGlobalPlay(),
+    nextGlobalTrack: () => nextGlobalTrack(),
+    prevGlobalTrack: () => prevGlobalTrack(),
+  };
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toUpperCase();
+      const isTyping =
+        tag === "INPUT" ||
+        tag === "TEXTAREA" ||
+        tag === "SELECT" ||
+        Boolean(target?.isContentEditable);
+
+      const act = shortcutActionsRef.current;
+      if (!act.hasRoom && !act.hasGlobal) return;
+
+      const isMediaPlayPause = e.key === "MediaPlayPause";
+      const isMediaNext = e.key === "MediaTrackNext";
+      const isMediaPrev = e.key === "MediaTrackPrevious";
+      const isAltPlayPause =
+        e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "p";
+      const isAltNext =
+        e.altKey &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        (e.key.toLowerCase() === "n" || e.key === "ArrowRight");
+      const isAltPrev =
+        e.altKey &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        (e.key.toLowerCase() === "b" || e.key === "ArrowLeft");
+      const isSpaceToggle =
+        !isTyping &&
+        tag !== "BUTTON" &&
+        tag !== "A" &&
+        !e.altKey &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        e.code === "Space";
+
+      if (isMediaPlayPause || isAltPlayPause || isSpaceToggle) {
+        if (isTyping && !isMediaPlayPause && !isAltPlayPause) return;
+        e.preventDefault();
+        if (act.hasRoom) act.toggleRoomPlay();
+        else act.toggleGlobalPlay();
+      } else if (isMediaNext || isAltNext) {
+        e.preventDefault();
+        if (act.hasRoom) act.skipRoomTrack();
+        else act.nextGlobalTrack();
+      } else if (isMediaPrev || isAltPrev) {
+        e.preventDefault();
+        if (act.hasRoom) act.prevRoomTrack();
+        else act.prevGlobalTrack();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   return (
     <AppContext.Provider
@@ -4285,6 +4678,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         addMembersToGroup,
         updateGroupAvatar,
         deleteConversation,
+        isConversationHiddenForMe,
+        getVisibleMessagesForMe,
         acceptConversation,
         rejectConversation,
         sendChatMessage,
@@ -4321,6 +4716,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setAudioInputDeviceId,
         audioOutputDeviceId,
         setAudioOutputDeviceId,
+        roomAutoRadio,
+        setRoomAutoRadio,
+        roomRecommendedTracks,
+        roomRecommendationsLoading,
+        refreshRoomRecommendations,
+        saveRecommendedPlaylist,
         toastMessage,
         showToast,
         confirmDialog,

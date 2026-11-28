@@ -560,6 +560,49 @@ export function ListeningRoomAudioHost() {
     }
   }, [audioOutputDeviceId, isJoinedRoom, listeningRoom.currentTrack?.id, ytId, resolvedPreviewUrl, usePreviewFallback]);
 
+  useEffect(() => {
+    if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
+    if (!isJoinedRoom || !listeningRoom.currentTrack) return;
+    const ms = navigator.mediaSession;
+    try {
+      ms.metadata = new MediaMetadata({
+        title: listeningRoom.currentTrack.title,
+        artist: listeningRoom.currentTrack.artist || "Dinleme Odası",
+        album: "Versetone Dinleme Odası",
+        artwork: listeningRoom.currentTrack.artworkUrl
+          ? [{ src: listeningRoom.currentTrack.artworkUrl, sizes: "512x512", type: "image/jpeg" }]
+          : [],
+      });
+      ms.playbackState = listeningRoom.isPlaying ? "playing" : "paused";
+      ms.setActionHandler("play", () => toggleRoomPlay());
+      ms.setActionHandler("pause", () => toggleRoomPlay());
+      ms.setActionHandler("nexttrack", () => skipRoomTrack(false));
+      ms.setActionHandler("previoustrack", () => prevRoomTrack());
+    } catch {
+      // ignore unsupported mediaSession actions
+    }
+    return () => {
+      try {
+        ms.setActionHandler("play", null);
+        ms.setActionHandler("pause", null);
+        ms.setActionHandler("nexttrack", null);
+        ms.setActionHandler("previoustrack", null);
+      } catch {
+        // ignore
+      }
+    };
+  }, [
+    isJoinedRoom,
+    listeningRoom.currentTrack?.id,
+    listeningRoom.currentTrack?.title,
+    listeningRoom.currentTrack?.artist,
+    listeningRoom.currentTrack?.artworkUrl,
+    listeningRoom.isPlaying,
+    toggleRoomPlay,
+    skipRoomTrack,
+    prevRoomTrack,
+  ]);
+
   if (!isJoinedRoom || !listeningRoom.currentTrack || !trk) return null;
 
   const effectivePreviewUrl =

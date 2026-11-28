@@ -11,23 +11,39 @@ import { checkRateLimit, rateLimitResponse } from "@/lib/security";
 
 type AnyItem = { id?: string; [k: string]: unknown };
 
+function getCanonicalConvId(c: AnyItem): string {
+  if (c?.isGroup) return String(c?.id || "");
+  const members = Array.isArray(c?.memberIds)
+    ? (c.memberIds as string[]).filter(Boolean)
+    : [];
+  const pair =
+    members.length === 2
+      ? members
+      : c?.initiatorId && c?.peerId && c.initiatorId !== c.peerId
+      ? [String(c.initiatorId), String(c.peerId)]
+      : [];
+  if (pair.length === 2) {
+    return `dm_${[pair[0], pair[1]].sort().join("__")}`;
+  }
+  return String(c?.id || "");
+}
+
 function mergeConversations(
   existing: AnyItem[],
   incoming: AnyItem[],
   deletedSet: Set<string>
 ): AnyItem[] {
   const map = new Map<string, AnyItem>();
-  for (const c of existing) {
-    if (c?.id && !deletedSet.has(c.id)) map.set(c.id, c);
-  }
-  for (const c of incoming) {
-    if (!c?.id || deletedSet.has(c.id)) continue;
-    const prev = map.get(c.id);
+  const upsert = (c: AnyItem) => {
+    if (!c?.id || deletedSet.has(c.id)) return;
+    const key = getCanonicalConvId(c);
+    if (!key || deletedSet.has(key)) return;
+    const prev = map.get(key);
     if (!prev) {
       const msgs = Array.isArray(c.messages)
         ? (c.messages as AnyItem[]).filter((m) => m?.id && !deletedSet.has(m.id))
         : [];
-      map.set(c.id, { ...c, messages: msgs });
+      map.set(key, { ...c, id: key, messages: msgs });
     } else {
       const prevMsgs = Array.isArray(prev.messages)
         ? (prev.messages as AnyItem[])
@@ -45,9 +61,10 @@ function mergeConversations(
         msgMap.set(m.id, pm ? { ...pm, ...m } : m);
       }
       const mergedMsgs = Array.from(msgMap.values());
-      map.set(c.id, {
+      map.set(key, {
         ...prev,
         ...c,
+        id: key,
         status:
           prev.status === "ACTIVE" || c.status === "ACTIVE"
             ? "ACTIVE"
@@ -57,7 +74,9 @@ function mergeConversations(
         messages: mergedMsgs,
       });
     }
-  }
+  };
+  for (const c of existing) upsert(c);
+  for (const c of incoming) upsert(c);
   return Array.from(map.values());
 }
 

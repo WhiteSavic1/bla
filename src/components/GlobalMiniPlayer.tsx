@@ -38,6 +38,38 @@ export function GlobalMiniPlayer() {
   const isLoopingRef = useRef(isLooping);
   isLoopingRef.current = isLooping;
 
+  useEffect(() => {
+    if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
+    if (!globalTrack) return;
+    const ms = navigator.mediaSession;
+    try {
+      ms.metadata = new MediaMetadata({
+        title: globalTrack.title,
+        artist: globalTrack.artist || "Versetone",
+        album: "Versetone Müzik",
+        artwork: globalTrack.artworkUrl
+          ? [{ src: globalTrack.artworkUrl, sizes: "512x512", type: "image/jpeg" }]
+          : [],
+      });
+      ms.playbackState = isGlobalPlaying ? "playing" : "paused";
+      ms.setActionHandler("play", () => toggleGlobalPlay());
+      ms.setActionHandler("pause", () => toggleGlobalPlay());
+      ms.setActionHandler("nexttrack", () => nextGlobalTrack());
+      ms.setActionHandler("previoustrack", () => prevGlobalTrack());
+    } catch {
+      // ignore
+    }
+  }, [
+    globalTrack?.id,
+    globalTrack?.title,
+    globalTrack?.artist,
+    globalTrack?.artworkUrl,
+    isGlobalPlaying,
+    toggleGlobalPlay,
+    nextGlobalTrack,
+    prevGlobalTrack,
+  ]);
+
   const [ytAttemptIdx, setYtAttemptIdx] = useState(0);
   const [usePreviewFallback, setUsePreviewFallback] = useState(false);
   const [resolvedPreviewUrl, setResolvedPreviewUrl] = useState<string | null>(
