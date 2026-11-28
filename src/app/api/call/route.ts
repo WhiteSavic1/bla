@@ -382,7 +382,7 @@ export async function POST(req: Request) {
             },
           ];
       const hsId =
-        nextParticipants.length >= 2 && !alreadyIn
+        existingParticipants.length < 2 && nextParticipants.length >= 2 && !alreadyIn
           ? `hs_${now}_${Math.random().toString(36).slice(2, 7)}`
           : existing.handshakeId;
       const resetHandshake = hsId !== existing.handshakeId;

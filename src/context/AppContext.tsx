@@ -288,6 +288,7 @@ interface AppContextValue {
   startMessageRequest: (postId: string, peerId: string, firstMsg: string) => void;
   startDirectChatFromProfile: (peerId: string) => void;
   createGroupConversation: (groupName: string, memberIds: string[]) => void;
+  addMembersToGroup: (convId: string, newMemberIds: string[]) => void;
   updateGroupAvatar: (convId: string, avatarUrl: string) => void;
   deleteConversation: (convId: string) => void;
   acceptConversation: (convId: string) => void;
@@ -2409,16 +2410,70 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       return next;
     });
     setFriendIds((prev) => (prev.includes(otherId) ? prev : [...prev, otherId]));
-    // Arkadaş olunca aralarındaki bekleyen sohbet de sınırsız (ACTIVE) olur
-    setConversations((prev) =>
-      prev.map((c) =>
+    // Arkadaş olunca aralarındaki bekleyen sohbet de sınırsız (ACTIVE) olur; sohbet yoksa otomatik oluştur
+    setConversations((prev) => {
+      const hasConv = prev.some((c) =>
         isMyDirectConvWith(c, currentUser.id, otherId)
-          ? { ...c, status: "ACTIVE" }
-          : c
-      )
-    );
+      );
+      const next = hasConv
+        ? prev.map((c) =>
+            isMyDirectConvWith(c, currentUser.id, otherId)
+              ? { ...c, status: "ACTIVE" as const }
+              : c
+          )
+        : [
+            {
+              id: `conv_${Date.now()}`,
+              peerId: otherId,
+              memberIds: [currentUser.id, otherId],
+              status: "ACTIVE" as const,
+              initiatorId: currentUser.id,
+              messages: [],
+            },
+            ...prev,
+          ];
+      const apiBase = activeApiUrl || fallbackApiUrl || "";
+      fetch(`${apiBase}/api/sync`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ conversations: next }),
+      }).catch(() => {});
+      return next;
+    });
     showToast("Arkadaşlık isteği kabul edildi!");
   };
+
+  const autoEnsuredFriendDmRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!isRemoteLoaded || !currentUser.id || currentUser.id === "u_me") return;
+    const missing = acceptedRequestFriendIds.filter(
+      (fid) =>
+        fid &&
+        fid !== currentUser.id &&
+        !autoEnsuredFriendDmRef.current.has(fid) &&
+        !conversations.some((c) => isMyDirectConvWith(c, currentUser.id, fid))
+    );
+    if (missing.length === 0) return;
+    missing.forEach((fid) => autoEnsuredFriendDmRef.current.add(fid));
+    setConversations((prev) => {
+      const toAdd: Conversation[] = [];
+      missing.forEach((fid, idx) => {
+        if (!prev.some((c) => isMyDirectConvWith(c, currentUser.id, fid))) {
+          toAdd.push({
+            id: `conv_${Date.now()}_${idx}`,
+            peerId: fid,
+            memberIds: [currentUser.id, fid],
+            status: "ACTIVE",
+            initiatorId: currentUser.id,
+            messages: [],
+          });
+        }
+      });
+      if (toAdd.length === 0) return prev;
+      return [...toAdd, ...prev];
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isRemoteLoaded, currentUser.id, acceptedRequestFriendIds.join(","), conversations.length]);
 
   const rejectFriendRequest = (requestId: string) => {
     setFriendRequests((prev) =>
@@ -3357,6 +3412,26 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     showToast(`"${cleanName}" grubu oluşturuldu!`);
   };
 
+  const addMembersToGroup = (convId: string, newMemberIds: string[]) => {
+    const clean = newMemberIds.filter(Boolean);
+    if (clean.length === 0) return;
+    setConversations((prev) => {
+      const next = prev.map((c) => {
+        if (c.id !== convId || !c.isGroup) return c;
+        const merged = Array.from(new Set([...(c.memberIds || []), ...clean]));
+        return { ...c, memberIds: merged };
+      });
+      const apiBase = activeApiUrl || fallbackApiUrl || "";
+      fetch(`${apiBase}/api/sync`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ conversations: next }),
+      }).catch(() => {});
+      return next;
+    });
+    showToast("Grup üyeleri güncellendi.");
+  };
+
   const updateGroupAvatar = (convId: string, avatarUrl: string) => {
     if (!requireAuthAction()) return;
     setConversations((prev) =>
@@ -4117,6 +4192,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         startMessageRequest,
         startDirectChatFromProfile,
         createGroupConversation,
+        addMembersToGroup,
         updateGroupAvatar,
         deleteConversation,
         acceptConversation,

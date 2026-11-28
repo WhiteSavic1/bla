@@ -839,8 +839,12 @@ export function VoiceCallPanel() {
     const audioEl = document.createElement("audio");
     audioEl.autoplay = true;
     audioEl.setAttribute("playsinline", "true");
+    audioEl.style.display = "none";
     audioEl.muted = isDeafenedRef.current;
     audioEl.volume = Math.max(0, Math.min(1, volumeRef.current / 100));
+    if (typeof document !== "undefined" && document.body) {
+      document.body.appendChild(audioEl);
+    }
 
     let screenSender: RTCRtpSender | null = null;
     let screenAudioSender: RTCRtpSender | null = null;
@@ -1269,7 +1273,7 @@ export function VoiceCallPanel() {
             .filter((id) => id && id !== currentUser.id)
         );
 
-        const activeSigScope = remote.handshakeId || remote.callId;
+        const activeSigScope = remote.callId || remote.handshakeId;
         const effectiveConvId = remote.convId || convId;
         // Odadan ayrılan kişilerin veya yeni handshake başlayanların bağlantısını sıfırla
         Array.from(peersRef.current.keys()).forEach((pid) => {
@@ -1538,7 +1542,7 @@ export function VoiceCallPanel() {
   };
 
   const toggleScreenShare = async () => {
-    if (peersRef.current.size === 0) return;
+    if (!isInCall) return;
 
     if (isScreenSharing) {
       peersRef.current.forEach((entry) => {
@@ -2228,9 +2232,8 @@ export function VoiceCallPanel() {
             <button
               type="button"
               onClick={toggleScreenShare}
-              disabled={!peerConnected}
               title={isScreenSharing ? "Ekran Yayınını Durdur" : "Ekran Yayını Yap"}
-              className={`flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition disabled:opacity-40 ${
+              className={`flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition ${
                 isScreenSharing
                   ? "bg-indigo-500 text-white"
                   : "bg-white/10 text-gray-200 hover:bg-white/20"

@@ -33,6 +33,7 @@ import {
   Pin,
   BookmarkPlus,
   History,
+  UserPlus,
 } from "lucide-react";
 import { useApp } from "@/context/AppContext";
 import {
@@ -69,6 +70,7 @@ export function ChatAndRoomView() {
     acceptConversation,
     rejectConversation,
     createGroupConversation,
+    addMembersToGroup,
     updateGroupAvatar,
     deleteConversation,
     sendChatMessage,
@@ -131,6 +133,7 @@ export function ChatAndRoomView() {
   const [editingBody, setEditingBody] = useState("");
 
   const [showGroupCreator, setShowGroupCreator] = useState(false);
+  const [showAddGroupMembers, setShowAddGroupMembers] = useState(false);
   const [showNewChatPicker, setShowNewChatPicker] = useState(false);
   const [newChatSearch, setNewChatSearch] = useState("");
   const [groupName, setGroupName] = useState("");
@@ -1053,6 +1056,15 @@ export function ChatAndRoomView() {
                             className="hidden"
                           />
                         </label>
+                        <button
+                          type="button"
+                          onClick={() => setShowAddGroupMembers((v) => !v)}
+                          title="Gruba Arkadaş Ekle"
+                          className="flex items-center gap-1 rounded bg-indigo-500/20 px-2 py-0.5 text-[10px] font-medium text-indigo-200 hover:bg-indigo-500/30 transition"
+                        >
+                          <UserPlus className="h-3 w-3" />
+                          <span>Üye Ekle</span>
+                        </button>
                       </div>
                       <div className="text-[11px] text-gray-400">
                         {(activeConv.memberIds || [])
@@ -1123,6 +1135,54 @@ export function ChatAndRoomView() {
                   </button>
                 </div>
               </div>
+
+              {/* Gruba Sonradan Arkadaş Ekleme Paneli */}
+              {activeConv.isGroup && showAddGroupMembers && (
+                <div className="border-b border-indigo-500/25 bg-indigo-950/25 px-4 py-3 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-indigo-200">
+                      Gruba Arkadaş Ekle
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowAddGroupMembers(false)}
+                      className="text-gray-400 hover:text-white"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                  {(() => {
+                    const existingIds = new Set(activeConv.memberIds || []);
+                    const addable = selectableFriends.filter(
+                      (u) => !existingIds.has(u.id)
+                    );
+                    if (addable.length === 0) {
+                      return (
+                        <p className="text-[11px] text-gray-400">
+                          Gruba eklenebilecek başka arkadaşın yok.
+                        </p>
+                      );
+                    }
+                    return (
+                      <div className="flex flex-wrap gap-1.5">
+                        {addable.map((u) => (
+                          <button
+                            key={u.id}
+                            type="button"
+                            onClick={() => {
+                              addMembersToGroup(activeConv.id, [u.id]);
+                            }}
+                            className="flex items-center gap-1 rounded-lg border border-indigo-500/30 bg-indigo-500/15 px-2.5 py-1 text-[11px] font-medium text-indigo-100 hover:bg-indigo-500 hover:text-white transition"
+                          >
+                            <Plus className="h-3 w-3" />
+                            <span>{u.nickname}</span>
+                          </button>
+                        ))}
+                      </div>
+                    );
+                  })()}
+                </div>
+              )}
 
               {/* Sabitlenen Mesaj Banner */}
               {activeConv.pinnedMessage && (
