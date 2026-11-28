@@ -4374,34 +4374,38 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setRoomRecommendationsLoading(true);
     try {
       const apiBase = activeApiUrl || fallbackApiUrl || "";
-      const queries = [
-        cur.artist?.trim() || "",
-        cur.title?.trim() || "",
-      ].filter(Boolean);
-      let results: TrackInfo[] = [];
-      for (const q of queries) {
-        if (results.length >= 8) break;
-        const res = await fetch(
-          `${apiBase}/api/music-search?q=${encodeURIComponent(q)}`,
-          { cache: "no-store" }
-        );
-        if (res.ok) {
-          const data = (await res.json()) as {
-            results?: TrackInfo[];
-            tracks?: TrackInfo[];
-          };
-          const list = Array.isArray(data.results)
-            ? data.results
-            : Array.isArray(data.tracks)
-            ? data.tracks
-            : [];
-          results = [...results, ...list];
-        }
-      }
-      if (results.length < 4) {
-        results = [...results, ...SAMPLE_TRACK_CATALOG];
-      }
       const norm = (s?: string) => (s || "").trim().toLowerCase();
+      const curTitle = cur.title?.trim() || "";
+      const curArtist = cur.artist?.trim() || "";
+      const queries = [
+        curTitle && curArtist ? `${curTitle} ${curArtist} mix` : "",
+        curTitle,
+        curArtist ? `${curArtist} feat` : "",
+        curArtist,
+      ].filter(Boolean);
+
+      const responses = await Promise.all(
+        queries.map((q) =>
+          fetch(`${apiBase}/api/music-search?q=${encodeURIComponent(q)}`, {
+            cache: "no-store",
+          })
+            .then((r) => (r.ok ? r.json() : null))
+            .catch(() => null)
+        )
+      );
+
+      let results: TrackInfo[] = [];
+      for (const data of responses) {
+        if (!data) continue;
+        const list = Array.isArray(data.results)
+          ? data.results
+          : Array.isArray(data.tracks)
+          ? data.tracks
+          : [];
+        results = [...results, ...list];
+      }
+      results = [...results, ...SAMPLE_TRACK_CATALOG];
+
       const excludeKeys = new Set<string>();
       excludeKeys.add(`${norm(cur.title)}|${norm(cur.artist)}`);
       (listeningRoom.queue || []).forEach((q) =>
@@ -4410,15 +4414,32 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       (listeningRoom.history || []).slice(-15).forEach((h) =>
         excludeKeys.add(`${norm(h.title)}|${norm(h.artist)}`)
       );
+
       const seen = new Set<string>();
-      const filtered: TrackInfo[] = [];
+      const artistCounts = new Map<string, number>();
+      const curArtistNorm = norm(curArtist);
+      const otherArtists: TrackInfo[] = [];
+      const sameArtistPool: TrackInfo[] = [];
+
       for (const t of results) {
         const k = `${norm(t.title)}|${norm(t.artist)}`;
         if (!t.title || excludeKeys.has(k) || seen.has(k)) continue;
         seen.add(k);
-        filtered.push(t);
-        if (filtered.length >= 10) break;
+        const aNorm = norm(t.artist);
+        if (curArtistNorm && aNorm === curArtistNorm) {
+          sameArtistPool.push(t);
+          continue;
+        }
+        const count = artistCounts.get(aNorm) || 0;
+        if (aNorm && count >= 2) continue;
+        if (aNorm) artistCounts.set(aNorm, count + 1);
+        otherArtists.push(t);
       }
+
+      const filtered = [
+        ...otherArtists.slice(0, 9),
+        ...(otherArtists.length < 8 ? sameArtistPool.slice(0, 1) : []),
+      ].slice(0, 10);
       setRoomRecommendedTracks(filtered);
     } catch {
       // ignore network errors

@@ -225,32 +225,42 @@ export function ListeningRoomAudioHost() {
     setRoomDurationSec,
   ]);
 
-  // Spotify veya doğrudan ses linki olmayan şarkıları otomatik YouTube / önizleme sesine çöz
+  // Spotify veya doğrudan YouTube linki olmayan (ör. önerilen iTunes) şarkıları otomatik tam YouTube sürümüne çöz
+  const [ytResolving, setYtResolving] = useState(false);
   useEffect(() => {
     const trk = listeningRoom.currentTrack;
-    if (!isJoinedRoom || !trk) return;
+    if (!isJoinedRoom || !trk) {
+      setYtResolving(false);
+      return;
+    }
     const primaryYt = extractYouTubeId(trk.url);
     const hasAltYt = Array.isArray(trk.altYoutubeIds) && trk.altYoutubeIds.length > 0;
-    if (primaryYt || hasAltYt || trk.previewUrl || fetchedAltIds.length > 0 || resolvedPreviewUrl) {
+    if (primaryYt || hasAltYt || fetchedAltIds.length > 0) {
+      setYtResolving(false);
       return;
     }
     let cancelled = false;
     const q = `${trk.title} ${trk.artist || ""}`.trim();
     if (!q) return;
+    setYtResolving(true);
     Promise.all([
       fetch(`/api/youtube-resolve?q=${encodeURIComponent(q)}`)
         .then((r) => r.json())
         .catch(() => null),
-      fetch(`/api/music-search?q=${encodeURIComponent(q)}`)
-        .then((r) => r.json())
-        .catch(() => null),
+      trk.previewUrl
+        ? Promise.resolve(null)
+        : fetch(`/api/music-search?q=${encodeURIComponent(q)}`)
+            .then((r) => r.json())
+            .catch(() => null),
     ]).then(([ytData, itunesData]) => {
       if (cancelled) return;
+      setYtResolving(false);
       const newIds: string[] = Array.isArray(ytData?.videoIds)
         ? ytData.videoIds
         : [];
-      const preview = itunesData?.results?.[0]?.previewUrl as string | undefined;
-      if (preview) setResolvedPreviewUrl(preview);
+      const preview =
+        trk.previewUrl || (itunesData?.results?.[0]?.previewUrl as string | undefined);
+      if (preview && !trk.previewUrl) setResolvedPreviewUrl(preview);
       if (newIds.length > 0) {
         setFetchedAltIds(newIds);
       } else if (preview) {
@@ -268,7 +278,6 @@ export function ListeningRoomAudioHost() {
     listeningRoom.currentTrack?.artist,
     listeningRoom.currentTrack?.previewUrl,
     fetchedAltIds.length,
-    resolvedPreviewUrl,
   ]);
 
   const roomYtCandidates = React.useMemo(() => {
@@ -608,7 +617,7 @@ export function ListeningRoomAudioHost() {
   const effectivePreviewUrl =
     trk.previewUrl || resolvedPreviewUrl || undefined;
   const shouldPlayPreviewAudio =
-    Boolean(effectivePreviewUrl) && (!ytId || usePreviewFallback);
+    Boolean(effectivePreviewUrl) && !ytResolving && (!ytId || usePreviewFallback);
 
   return (
     <>
