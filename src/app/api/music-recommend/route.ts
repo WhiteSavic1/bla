@@ -22,8 +22,15 @@ interface DeezerTrack {
 const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36";
 
+const JUNK_WORDS_RE =
+  /\b(edit|fan\s*edit|cover|slowed|reverb|sped\s*up|nightcore|karaoke|instrumental|8d|1\s*hour|saatlik|sahne|kesit|fragman|trailer|teaser|react|reaction|tiktok|shorts)\b/i;
+
 function normalize(s?: string): string {
-  return (s || "").trim().toLowerCase();
+  return (s || "")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 function cleanTitle(raw: string): string {
@@ -32,6 +39,23 @@ function cleanTitle(raw: string): string {
     .replace(/\[(official|lyrics?|audio|video|hd|4k|visualizer|prod\.?[^\]]*)\]/gi, "")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+function isSameSongOrJunk(
+  candTitle: string,
+  curTitle: string
+): boolean {
+  if (!candTitle) return true;
+  if (JUNK_WORDS_RE.test(candTitle)) return true;
+  const ct = normalize(candTitle);
+  const qt = normalize(curTitle);
+  if (!ct || !qt) return false;
+  if (ct === qt) return true;
+  // Aynı şarkının farklı yüklemelerini / remixlerini / "(YGA)" versiyonlarını ele
+  if (qt.length >= 4 && (ct.includes(qt) || qt.includes(ct))) return true;
+  const qWords = qt.split(" ").filter((w) => w.length >= 3);
+  if (qWords.length > 0 && qWords.every((w) => ct.includes(w))) return true;
+  return false;
 }
 
 async function getYouTubeMixRecommendations(
@@ -89,7 +113,7 @@ async function getYouTubeMixRecommendations(
           thumbs[thumbs.length - 1]?.url ||
           `https://i.ytimg.com/vi/${pv.videoId}/hqdefault.jpg`;
         const title = cleanTitle(rawTitle);
-        if (title) {
+        if (title && !JUNK_WORDS_RE.test(rawTitle)) {
           items.push({
             id: `yt_${pv.videoId}`,
             title,
@@ -116,23 +140,56 @@ async function getDeezerRadioRecommendations(
   artist: string
 ): Promise<RecommendTrack[]> {
   try {
-    const q = artist ? `${artist} ${title}` : title;
-    if (!q.trim()) return [];
-    const searchRes = await fetch(
-      `https://api.deezer.com/search?q=${encodeURIComponent(q)}&limit=5`,
-      { cache: "no-store" }
-    );
-    if (!searchRes.ok) return [];
-    const searchData = (await searchRes.json()) as { data?: DeezerTrack[] };
-    const first = searchData.data?.[0];
-    const artistId = first?.artist?.id;
+    const cleanT = cleanTitle(title);
+    const cleanA = artist.trim();
+    let artistId: number | undefined;
+
+    if (cleanA) {
+      const aRes = await fetch(
+        `https://api.deezer.com/search/artist?q=${encodeURIComponent(cleanA)}&limit=5`,
+        { cache: "no-store" }
+      );
+      if (aRes.ok) {
+        const aData = (await aRes.json()) as {
+          data?: { id?: number; name?: string }[];
+        };
+        const aNorm = normalize(cleanA);
+        const exact = (aData.data || []).find((a) => {
+          const n = normalize(a.name);
+          return n === aNorm || n.includes(aNorm) || aNorm.includes(n);
+        });
+        artistId = exact?.id;
+      }
+    }
+
+    if (!artistId && cleanT) {
+      const q = cleanA ? `${cleanA} ${cleanT}` : cleanT;
+      const searchRes = await fetch(
+        `https://api.deezer.com/search?q=${encodeURIComponent(q)}&limit=8`,
+        { cache: "no-store" }
+      );
+      if (searchRes.ok) {
+        const searchData = (await searchRes.json()) as { data?: DeezerTrack[] };
+        const tNorm = normalize(cleanT);
+        const aNorm = normalize(cleanA);
+        const match = (searchData.data || []).find((tr) => {
+          const trT = normalize(tr.title);
+          const trA = normalize(tr.artist?.name);
+          const titleOk = tNorm && (trT.includes(tNorm) || tNorm.includes(trT));
+          const artistOk = !aNorm || (trA && (trA.includes(aNorm) || aNorm.includes(trA)));
+          return titleOk && artistOk;
+        });
+        artistId = match?.artist?.id;
+      }
+    }
+
     if (!artistId) return [];
 
     const [radioRes, relatedRes] = await Promise.all([
       fetch(`https://api.deezer.com/artist/${artistId}/radio?limit=25`, {
         cache: "no-store",
       }).catch(() => null),
-      fetch(`https://api.deezer.com/artist/${artistId}/related?limit=6`, {
+      fetch(`https://api.deezer.com/artist/${artistId}/related?limit=8`, {
         cache: "no-store",
       }).catch(() => null),
     ]);
@@ -150,7 +207,7 @@ async function getDeezerRadioRecommendations(
       const relIds = (relData.data || [])
         .map((a) => a.id)
         .filter((id): id is number => Boolean(id))
-        .slice(0, 5);
+        .slice(0, 6);
       const topList = await Promise.all(
         relIds.map((id) =>
           fetch(`https://api.deezer.com/artist/${id}/top?limit=2`, {
@@ -167,7 +224,7 @@ async function getDeezerRadioRecommendations(
     }
 
     return pool
-      .filter((r) => r.title)
+      .filter((r) => r.title && !JUNK_WORDS_RE.test(r.title))
       .map((r) => ({
         id: `deezer_${r.id}`,
         title: r.title!,
@@ -187,14 +244,11 @@ export async function GET(req: NextRequest) {
   const artist = req.nextUrl.searchParams.get("artist")?.trim() || "";
   let videoId = req.nextUrl.searchParams.get("videoId")?.trim() || "";
 
-  // If no videoId provided, resolve one quickly so YouTube Mix Radio works too
   if (!videoId && title) {
     try {
-      const q = `${title} ${artist}`.trim();
+      const q = `${artist} ${cleanTitle(title)} official audio`.trim();
       const ytRes = await fetch(
-        `https://www.youtube.com/results?search_query=${encodeURIComponent(
-          `${q} audio`
-        )}`,
+        `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`,
         {
           headers: { "User-Agent": UA, "Accept-Language": "tr-TR,tr;q=0.9,en;q=0.8" },
           cache: "no-store",
@@ -215,9 +269,7 @@ export async function GET(req: NextRequest) {
     getDeezerRadioRecommendations(title, artist),
   ]);
 
-  // Interleave Deezer Radio & YouTube Mix, keeping artist diversity high
   const combined = [...deezerRadio, ...ytMix];
-  const curTitleNorm = normalize(title);
   const curArtistNorm = normalize(artist);
   const seen = new Set<string>();
   const artistCounts = new Map<string, number>();
@@ -225,9 +277,9 @@ export async function GET(req: NextRequest) {
   const sameArtistBackup: RecommendTrack[] = [];
 
   for (const t of combined) {
+    if (isSameSongOrJunk(t.title, title)) continue;
     const tNorm = normalize(t.title);
     const aNorm = normalize(t.artist);
-    if (!tNorm || tNorm === curTitleNorm) continue;
     const key = `${tNorm}|${aNorm}`;
     if (seen.has(key)) continue;
     seen.add(key);
@@ -237,7 +289,7 @@ export async function GET(req: NextRequest) {
       continue;
     }
     const cnt = artistCounts.get(aNorm) || 0;
-    if (aNorm && cnt >= 1) continue; // En fazla 1 şarkı / sanatçı -> maksimum çeşitlilik
+    if (aNorm && cnt >= 1) continue;
     if (aNorm) artistCounts.set(aNorm, cnt + 1);
     diverse.push(t);
     if (diverse.length >= 12) break;
@@ -246,7 +298,7 @@ export async function GET(req: NextRequest) {
   const results =
     diverse.length >= 8
       ? diverse.slice(0, 10)
-      : [...diverse, ...sameArtistBackup.slice(0, 1)].slice(0, 10);
+      : [...diverse, ...sameArtistBackup.slice(0, 2)].slice(0, 10);
 
   return NextResponse.json({ results });
 }

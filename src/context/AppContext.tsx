@@ -4393,9 +4393,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const data = (await res.json()) as { results?: TrackInfo[] };
         if (Array.isArray(data.results)) results = data.results;
       }
-      if (results.length < 4) {
-        results = [...results, ...SAMPLE_TRACK_CATALOG];
-      }
 
       const excludeKeys = new Set<string>();
       excludeKeys.add(`${norm(cur.title)}|${norm(cur.artist)}`);
