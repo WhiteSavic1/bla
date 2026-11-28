@@ -333,6 +333,10 @@ interface AppContextValue {
   skipRoomTrack: (autoAdvance?: boolean) => void;
   roomPlayMode: PlaybackMode;
   setRoomPlayMode: (mode: PlaybackMode) => void;
+  audioInputDeviceId: string;
+  setAudioInputDeviceId: (id: string) => void;
+  audioOutputDeviceId: string;
+  setAudioOutputDeviceId: (id: string) => void;
 
   // Toast feedback
   toastMessage: string | null;
@@ -482,6 +486,40 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [globalPlayMode, setGlobalPlayMode] = useState<PlaybackMode>("SEQUENTIAL");
   const [roomPlayMode, setRoomPlayMode] = useState<PlaybackMode>("SEQUENTIAL");
   const [volume, setVolumeState] = useState<number>(75);
+  const [audioInputDeviceId, setAudioInputDeviceIdState] = useState<string>(() => {
+    if (typeof window === "undefined") return "";
+    try {
+      return localStorage.getItem("satir_arasi_audio_input_v1") || "";
+    } catch {
+      return "";
+    }
+  });
+  const [audioOutputDeviceId, setAudioOutputDeviceIdState] = useState<string>(() => {
+    if (typeof window === "undefined") return "";
+    try {
+      return localStorage.getItem("satir_arasi_audio_output_v1") || "";
+    } catch {
+      return "";
+    }
+  });
+
+  const setAudioInputDeviceId = (id: string) => {
+    setAudioInputDeviceIdState(id);
+    try {
+      localStorage.setItem("satir_arasi_audio_input_v1", id);
+    } catch {
+      // ignore
+    }
+  };
+
+  const setAudioOutputDeviceId = (id: string) => {
+    setAudioOutputDeviceIdState(id);
+    try {
+      localStorage.setItem("satir_arasi_audio_output_v1", id);
+    } catch {
+      // ignore
+    }
+  };
 
   const toggleLoop = () => {
     setIsLooping((prev) => {
@@ -4279,6 +4317,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         skipRoomTrack,
         roomPlayMode,
         setRoomPlayMode,
+        audioInputDeviceId,
+        setAudioInputDeviceId,
+        audioOutputDeviceId,
+        setAudioOutputDeviceId,
         toastMessage,
         showToast,
         confirmDialog,

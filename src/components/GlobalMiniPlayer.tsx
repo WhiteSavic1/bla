@@ -29,6 +29,7 @@ export function GlobalMiniPlayer() {
     prevGlobalTrack,
     toggleGlobalPlay,
     stopGlobalTrack,
+    audioOutputDeviceId,
   } = useApp();
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const ytIframeRef = useRef<HTMLIFrameElement | null>(null);
@@ -342,7 +343,15 @@ export function GlobalMiniPlayer() {
     >
       {shouldPlayPreviewAudio && effectivePreviewUrl && (
         <audio
-          ref={audioRef}
+          ref={(el) => {
+            audioRef.current = el;
+            const sinkEl = el as
+              | (HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> })
+              | null;
+            if (sinkEl && typeof sinkEl.setSinkId === "function") {
+              sinkEl.setSinkId(audioOutputDeviceId || "").catch(() => {});
+            }
+          }}
           src={effectivePreviewUrl}
           autoPlay
           loop={isLooping && typeof globalTrack.endSec !== "number"}

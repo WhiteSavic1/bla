@@ -36,6 +36,7 @@ export function ListeningRoomAudioHost() {
     skipRoomTrack,
     leaveListeningRoom,
     muteUiSounds,
+    audioOutputDeviceId,
   } = useApp();
 
   const roomAudioRef = useRef<HTMLAudioElement | null>(null);
@@ -549,6 +550,15 @@ export function ListeningRoomAudioHost() {
     usePreviewFallback,
     volume,
   ]);
+
+  useEffect(() => {
+    const el = roomAudioRef.current as
+      | (HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> })
+      | null;
+    if (el && typeof el.setSinkId === "function") {
+      el.setSinkId(audioOutputDeviceId || "").catch(() => {});
+    }
+  }, [audioOutputDeviceId, isJoinedRoom, listeningRoom.currentTrack?.id, ytId, resolvedPreviewUrl, usePreviewFallback]);
 
   if (!isJoinedRoom || !listeningRoom.currentTrack || !trk) return null;
 

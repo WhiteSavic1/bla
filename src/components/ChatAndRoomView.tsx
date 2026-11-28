@@ -36,6 +36,7 @@ import {
   UserPlus,
 } from "lucide-react";
 import { useApp } from "@/context/AppContext";
+import { AudioDeviceSelector } from "@/components/AudioDeviceSelector";
 import {
   extractSpotifyTrackId,
   extractYouTubeId,
@@ -146,6 +147,7 @@ export function ChatAndRoomView() {
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<string>("");
   const [showLyrics, setShowLyrics] = useState(false);
   const [showRoomHistory, setShowRoomHistory] = useState(false);
+  const [showQueueAdder, setShowQueueAdder] = useState(true);
   const [showAddToPlPicker, setShowAddToPlPicker] = useState(false);
   const [lyricsLoading, setLyricsLoading] = useState(false);
   const [lyricsData, setLyricsData] = useState<{
@@ -2032,21 +2034,24 @@ export function ChatAndRoomView() {
                 )}
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() =>
-                isJoinedRoom
-                  ? leaveListeningRoom()
-                  : joinListeningRoom(activeConv?.id)
-              }
-              className={`shrink-0 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition ${
-                isJoinedRoom
-                  ? "bg-rose-500/20 text-rose-300 hover:bg-rose-500/30"
-                  : "bg-emerald-500 text-black hover:bg-emerald-400"
-              }`}
-            >
-              {isJoinedRoom ? "Ayrıl" : "Katıl"}
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <AudioDeviceSelector compact />
+              <button
+                type="button"
+                onClick={() =>
+                  isJoinedRoom
+                    ? leaveListeningRoom()
+                    : joinListeningRoom(activeConv?.id)
+                }
+                className={`shrink-0 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition ${
+                  isJoinedRoom
+                    ? "bg-rose-500/20 text-rose-300 hover:bg-rose-500/30"
+                    : "bg-emerald-500 text-black hover:bg-emerald-400"
+                }`}
+              >
+                {isJoinedRoom ? "Ayrıl" : "Katıl"}
+              </button>
+            </div>
           </div>
 
           {activeConv &&
@@ -2364,14 +2369,25 @@ export function ChatAndRoomView() {
             {/* Gerçek Şarkı Sıraya Ekleme & Müzik Listesi Sıraya Ekleme */}
             {isJoinedRoom && listeningRoom.allowCollaborativeQueue && (
               <div className="rounded-xl border border-white/10 bg-[#0F1115]/80 p-3 space-y-2.5">
-                <div className="text-[11px] font-medium text-gray-300">
-                  Sıraya Şarkı Ekle
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-medium text-gray-300">
+                    Sıraya Şarkı Ekle
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowQueueAdder((v) => !v)}
+                    className="text-[10px] font-medium text-emerald-300 hover:text-emerald-200"
+                  >
+                    {showQueueAdder ? "Gizle" : "Göster"}
+                  </button>
                 </div>
-                <RealSongSearch
-                  onSelect={(track) => addToRoomQueue(track)}
-                  placeholder="Sıraya eklemek için şarkı ara veya link yapıştır..."
-                />
-                <div className="pt-2 border-t border-white/10 space-y-1.5">
+                {showQueueAdder && (
+                  <>
+                    <RealSongSearch
+                      onSelect={(track) => addToRoomQueue(track)}
+                      placeholder="Sıraya eklemek için şarkı ara veya link yapıştır..."
+                    />
+                    <div className="pt-2 border-t border-white/10 space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="flex items-center gap-1 text-[11px] font-medium text-emerald-300">
                       <ListMusic className="h-3.5 w-3.5" />
@@ -2448,6 +2464,8 @@ export function ChatAndRoomView() {
                     );
                   })()}
                 </div>
+                  </>
+                )}
               </div>
             )}
 
@@ -2494,7 +2512,7 @@ export function ChatAndRoomView() {
             )}
 
             {/* Sıradakiler (Seçerek Çal + Sıra Değiştir + Kaldır) */}
-            <div className="flex-1 min-h-0 flex flex-col space-y-1.5">
+            <div className="flex-1 min-h-[280px] flex flex-col space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] font-medium text-gray-400">
                   Sıradakiler ({listeningRoom.queue.length}) — Çalmak için tıkla
@@ -2512,7 +2530,7 @@ export function ChatAndRoomView() {
               {listeningRoom.queue.length === 0 ? (
                 <span className="text-[11px] text-gray-500">Sıra boş</span>
               ) : (
-                <div className="flex-1 overflow-y-auto space-y-1.5">
+                <div className="flex-1 min-h-[230px] max-h-[440px] overflow-y-auto space-y-1.5 pr-0.5">
                   {listeningRoom.queue.map((q, idx) => (
                     <div
                       key={`${q.id}_${idx}`}

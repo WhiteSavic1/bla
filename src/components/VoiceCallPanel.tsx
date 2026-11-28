@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { useApp } from "@/context/AppContext";
 import { callSfx, startRing } from "@/lib/callSounds";
+import { AudioDeviceSelector } from "@/components/AudioDeviceSelector";
 
 interface CallParticipant {
   id: string;
@@ -122,6 +123,8 @@ export function VoiceCallPanel() {
     users,
     callRequest,
     globalTrack,
+    audioInputDeviceId,
+    audioOutputDeviceId,
   } = useApp();
   const callApi = `${apiBaseUrl}/api/call`;
 
@@ -743,17 +746,87 @@ export function VoiceCallPanel() {
     return stop;
   }, [isWaitingForPeer]);
 
-  const ensureLocalMic = async (): Promise<MediaStream | null> => {
-    if (localStreamRef.current) return localStreamRef.current;
-    try {
-      const rawStream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
-        video: false,
+  const audioInputDeviceIdRef = useRef(audioInputDeviceId);
+  audioInputDeviceIdRef.current = audioInputDeviceId;
+  const audioOutputDeviceIdRef = useRef(audioOutputDeviceId);
+  audioOutputDeviceIdRef.current = audioOutputDeviceId;
+
+  const applySinkId = (el: HTMLAudioElement | AudioContext | null | undefined, sinkId: string) => {
+    if (!el) return;
+    const withSink = el as { setSinkId?: (id: string) => Promise<void> };
+    if (typeof withSink.setSinkId === "function") {
+      withSink.setSinkId(sinkId || "").catch(() => {});
+    }
+  };
+
+  useEffect(() => {
+    applySinkId(remoteAudioRef.current, audioOutputDeviceId);
+    peersRef.current.forEach((entry) => {
+      applySinkId(entry.audioEl, audioOutputDeviceId);
+      entry.extraAudioEls?.forEach((el) => applySinkId(el, audioOutputDeviceId));
+      applySinkId(entry.audioCtx, audioOutputDeviceId);
+    });
+  }, [audioOutputDeviceId]);
+
+  useEffect(() => {
+    if (!isInCall || !localStreamRef.current) return;
+    let cancelled = false;
+    (async () => {
+      const oldRaw = rawMicStreamRef.current;
+      const oldProc = micProcessorRef.current;
+      if (oldProc) {
+        clearInterval(oldProc.intervalId);
+        oldProc.ctx.close().catch(() => {});
+        micProcessorRef.current = null;
+      }
+      oldRaw?.getTracks().forEach((t) => t.stop());
+      rawMicStreamRef.current = null;
+      localStreamRef.current = null;
+
+      const nextStream = await ensureLocalMic(true);
+      if (cancelled || !nextStream) return;
+      const newTrack = nextStream.getAudioTracks()[0];
+      if (!newTrack) return;
+      newTrack.enabled = !isMuted && !isDeafenedRef.current;
+      peersRef.current.forEach((entry) => {
+        entry.pc.getSenders().forEach((sender) => {
+          if (sender.track?.kind === "audio") {
+            sender.replaceTrack(newTrack).catch(() => {});
+          }
+        });
       });
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [audioInputDeviceId]);
+
+  const ensureLocalMic = async (forceRefresh = false): Promise<MediaStream | null> => {
+    if (!forceRefresh && localStreamRef.current) return localStreamRef.current;
+    try {
+      const targetDeviceId = audioInputDeviceIdRef.current;
+      let rawStream: MediaStream;
+      try {
+        rawStream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            ...(targetDeviceId ? { deviceId: { exact: targetDeviceId } } : {}),
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+          video: false,
+        });
+      } catch {
+        rawStream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+          video: false,
+        });
+      }
       rawMicStreamRef.current = rawStream;
       try {
         const Ctor =
@@ -842,6 +915,7 @@ export function VoiceCallPanel() {
     audioEl.style.display = "none";
     audioEl.muted = isDeafenedRef.current;
     audioEl.volume = Math.max(0, Math.min(1, volumeRef.current / 100));
+    applySinkId(audioEl, audioOutputDeviceIdRef.current);
     if (typeof document !== "undefined" && document.body) {
       document.body.appendChild(audioEl);
     }
@@ -919,6 +993,7 @@ export function VoiceCallPanel() {
           extraEl.setAttribute("playsinline", "true");
           extraEl.srcObject = stream;
           extraEl.muted = isDeafenedRef.current || streamMutedRef.current;
+          applySinkId(extraEl, audioOutputDeviceIdRef.current);
           try {
             const Ctor =
               window.AudioContext ||
@@ -2122,6 +2197,8 @@ export function VoiceCallPanel() {
               <ShieldCheck className="h-3.5 w-3.5" />
               <span className="hidden lg:inline">Gürültü Eng.</span>
             </button>
+
+            <AudioDeviceSelector compact />
 
             <select
               value={screenQuality}
