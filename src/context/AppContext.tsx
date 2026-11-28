@@ -36,7 +36,11 @@ import {
   SEED_USERS,
 } from "@/lib/mockData";
 import { audioEngine } from "@/lib/audioEngine";
-import { extractSpotifyTrackId, extractYouTubeId } from "@/lib/constants";
+import {
+  extractSpotifyTrackId,
+  extractYouTubeId,
+  SAMPLE_TRACK_CATALOG,
+} from "@/lib/constants";
 
 export type PlaybackMode = "SEQUENTIAL" | "SHUFFLE" | "MANUAL";
 
@@ -291,6 +295,8 @@ interface AppContextValue {
   addMembersToGroup: (convId: string, newMemberIds: string[]) => void;
   updateGroupAvatar: (convId: string, avatarUrl: string) => void;
   deleteConversation: (convId: string) => void;
+  pinnedConvIds: string[];
+  togglePinConversation: (convId: string) => void;
   isConversationHiddenForMe: (conv: Conversation) => boolean;
   getVisibleMessagesForMe: (conv: Conversation) => ChatMessage[];
   acceptConversation: (convId: string) => void;
@@ -345,6 +351,12 @@ interface AppContextValue {
   roomRecommendationsLoading: boolean;
   refreshRoomRecommendations: () => Promise<void>;
   saveRecommendedPlaylist: () => void;
+  mediaShortcuts: { playPause: string; nextTrack: string; prevTrack: string };
+  setMediaShortcuts: (next: {
+    playPause: string;
+    nextTrack: string;
+    prevTrack: string;
+  }) => void;
 
   // Toast feedback
   toastMessage: string | null;
@@ -2525,28 +2537,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       return next;
     });
     setFriendIds((prev) => (prev.includes(otherId) ? prev : [...prev, otherId]));
-    // Arkadaş olunca aralarındaki bekleyen sohbet de sınırsız (ACTIVE) olur; sohbet yoksa otomatik oluştur
+    // Arkadaş olunca aralarındaki bekleyen sohbet varsa sınırsız (ACTIVE) olur; boş sohbet otomatik oluşturulmaz
     setConversations((prev) => {
       const hasConv = prev.some((c) =>
         isMyDirectConvWith(c, currentUser.id, otherId)
       );
-      const next = hasConv
-        ? prev.map((c) =>
-            isMyDirectConvWith(c, currentUser.id, otherId)
-              ? { ...c, status: "ACTIVE" as const }
-              : c
-          )
-        : [
-            {
-              id: getCanonicalDmId(currentUser.id, otherId),
-              peerId: otherId,
-              memberIds: [currentUser.id, otherId],
-              status: "ACTIVE" as const,
-              initiatorId: currentUser.id,
-              messages: [],
-            },
-            ...prev,
-          ];
+      if (!hasConv) return prev;
+      const next = prev.map((c) =>
+        isMyDirectConvWith(c, currentUser.id, otherId)
+          ? { ...c, status: "ACTIVE" as const }
+          : c
+      );
       const apiBase = activeApiUrl || fallbackApiUrl || "";
       lastLocalMutationAtRef.current = Date.now();
       syncVersionRef.current += 1;
@@ -2564,38 +2565,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     });
     showToast("Arkadaşlık isteği kabul edildi!");
   };
-
-  const autoEnsuredFriendDmRef = useRef<Set<string>>(new Set());
-  useEffect(() => {
-    if (!isRemoteLoaded || !currentUser.id || currentUser.id === "u_me") return;
-    const missing = acceptedRequestFriendIds.filter(
-      (fid) =>
-        fid &&
-        fid !== currentUser.id &&
-        !autoEnsuredFriendDmRef.current.has(fid) &&
-        !conversations.some((c) => isMyDirectConvWith(c, currentUser.id, fid))
-    );
-    if (missing.length === 0) return;
-    missing.forEach((fid) => autoEnsuredFriendDmRef.current.add(fid));
-    setConversations((prev) => {
-      const toAdd: Conversation[] = [];
-      missing.forEach((fid) => {
-        if (!prev.some((c) => isMyDirectConvWith(c, currentUser.id, fid))) {
-          toAdd.push({
-            id: getCanonicalDmId(currentUser.id, fid),
-            peerId: fid,
-            memberIds: [currentUser.id, fid],
-            status: "ACTIVE",
-            initiatorId: currentUser.id,
-            messages: [],
-          });
-        }
-      });
-      if (toAdd.length === 0) return prev;
-      return [...toAdd, ...prev];
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isRemoteLoaded, currentUser.id, acceptedRequestFriendIds.join(","), conversations.length]);
 
   const rejectFriendRequest = (requestId: string) => {
     setFriendRequests((prev) =>
@@ -3590,6 +3559,46 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     hidden: boolean;
   };
   const [hiddenConvMap, setHiddenConvMap] = useState<Record<string, HiddenConvEntry>>({});
+  const [pinnedConvIds, setPinnedConvIds] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !currentUser.id || currentUser.id === "u_me") {
+      setPinnedConvIds([]);
+      return;
+    }
+    try {
+      const raw = localStorage.getItem(`satir_arasi_pinned_convs_${currentUser.id}`);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          setPinnedConvIds(parsed);
+          return;
+        }
+      }
+    } catch {
+      // ignore
+    }
+    setPinnedConvIds([]);
+  }, [currentUser.id]);
+
+  const togglePinConversation = (convId: string) => {
+    setPinnedConvIds((prev) => {
+      const exists = prev.includes(convId);
+      const next = exists ? prev.filter((id) => id !== convId) : [convId, ...prev];
+      if (typeof window !== "undefined" && currentUser.id && currentUser.id !== "u_me") {
+        try {
+          localStorage.setItem(
+            `satir_arasi_pinned_convs_${currentUser.id}`,
+            JSON.stringify(next)
+          );
+        } catch {
+          // ignore
+        }
+      }
+      showToast(exists ? "Sohbet sabitlemesi kaldırıldı." : "Sohbet en üste sabitlendi!");
+      return next;
+    });
+  };
 
   useEffect(() => {
     if (typeof window === "undefined" || !currentUser.id || currentUser.id === "u_me") {
@@ -4346,7 +4355,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       };
     }, true);
     if (usedRecommended) {
-      setRoomRecommendedTracks((prev) => prev.slice(1));
+      const remaining = roomRecommendedTracksRef.current.slice(1);
+      setRoomRecommendedTracks(remaining);
+      if (remaining.length <= 2) {
+        setTimeout(() => {
+          refreshRoomRecommendations();
+        }, 300);
+      }
     }
   };
 
@@ -4359,29 +4374,32 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setRoomRecommendationsLoading(true);
     try {
       const apiBase = activeApiUrl || fallbackApiUrl || "";
-      const seed = cur.artist?.trim()
-        ? `${cur.artist.trim()} şarkıları`
-        : `${cur.title.trim()}`;
-      const res = await fetch(
-        `${apiBase}/api/music-search?q=${encodeURIComponent(seed)}`,
-        { cache: "no-store" }
-      );
+      const queries = [
+        cur.artist?.trim() || "",
+        cur.title?.trim() || "",
+      ].filter(Boolean);
       let results: TrackInfo[] = [];
-      if (res.ok) {
-        const data = (await res.json()) as { tracks?: TrackInfo[] };
-        if (Array.isArray(data.tracks)) results = data.tracks;
-      }
-      if (results.length < 4 && cur.title) {
-        const res2 = await fetch(
-          `${apiBase}/api/music-search?q=${encodeURIComponent(cur.title.trim())}`,
+      for (const q of queries) {
+        if (results.length >= 8) break;
+        const res = await fetch(
+          `${apiBase}/api/music-search?q=${encodeURIComponent(q)}`,
           { cache: "no-store" }
         );
-        if (res2.ok) {
-          const data2 = (await res2.json()) as { tracks?: TrackInfo[] };
-          if (Array.isArray(data2.tracks)) {
-            results = [...results, ...data2.tracks];
-          }
+        if (res.ok) {
+          const data = (await res.json()) as {
+            results?: TrackInfo[];
+            tracks?: TrackInfo[];
+          };
+          const list = Array.isArray(data.results)
+            ? data.results
+            : Array.isArray(data.tracks)
+            ? data.tracks
+            : [];
+          results = [...results, ...list];
         }
+      }
+      if (results.length < 4) {
+        results = [...results, ...SAMPLE_TRACK_CATALOG];
       }
       const norm = (s?: string) => (s || "").trim().toLowerCase();
       const excludeKeys = new Set<string>();
@@ -4446,6 +4464,45 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     );
   };
 
+  const DEFAULT_MEDIA_SHORTCUTS = {
+    playPause: "Alt+P",
+    nextTrack: "Alt+N",
+    prevTrack: "Alt+B",
+  };
+  const [mediaShortcuts, setMediaShortcutsState] = useState<{
+    playPause: string;
+    nextTrack: string;
+    prevTrack: string;
+  }>(() => {
+    if (typeof window === "undefined") return DEFAULT_MEDIA_SHORTCUTS;
+    try {
+      const raw = localStorage.getItem("satir_arasi_media_shortcuts_v1");
+      if (raw) {
+        const p = JSON.parse(raw);
+        if (p && p.playPause && p.nextTrack && p.prevTrack) return p;
+      }
+    } catch {
+      // ignore
+    }
+    return DEFAULT_MEDIA_SHORTCUTS;
+  });
+
+  const setMediaShortcuts = (next: {
+    playPause: string;
+    nextTrack: string;
+    prevTrack: string;
+  }) => {
+    setMediaShortcutsState(next);
+    try {
+      localStorage.setItem("satir_arasi_media_shortcuts_v1", JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+  };
+
+  const mediaShortcutsRef = useRef(mediaShortcuts);
+  mediaShortcutsRef.current = mediaShortcuts;
+
   const shortcutActionsRef = useRef({
     hasRoom: false,
     hasGlobal: false,
@@ -4469,6 +4526,29 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (typeof window === "undefined") return;
+    const matchesCombo = (e: KeyboardEvent, combo: string): boolean => {
+      if (!combo) return false;
+      const parts = combo.split("+").map((p) => p.trim().toLowerCase());
+      const needCtrl = parts.includes("ctrl") || parts.includes("control");
+      const needAlt = parts.includes("alt");
+      const needShift = parts.includes("shift");
+      const mainKey = parts.find(
+        (p) => !["ctrl", "control", "alt", "shift"].includes(p)
+      );
+      if (!mainKey) return false;
+      if (e.ctrlKey !== needCtrl || e.altKey !== needAlt || e.shiftKey !== needShift) {
+        return false;
+      }
+      const ek = e.key.toLowerCase();
+      const ec = e.code.toLowerCase();
+      return (
+        ek === mainKey ||
+        ec === mainKey ||
+        ec === `key${mainKey}` ||
+        (mainKey === "space" && e.code === "Space")
+      );
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName?.toUpperCase();
@@ -4481,40 +4561,38 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const act = shortcutActionsRef.current;
       if (!act.hasRoom && !act.hasGlobal) return;
 
+      const sc = mediaShortcutsRef.current;
       const isMediaPlayPause = e.key === "MediaPlayPause";
       const isMediaNext = e.key === "MediaTrackNext";
       const isMediaPrev = e.key === "MediaTrackPrevious";
-      const isAltPlayPause =
-        e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "p";
-      const isAltNext =
-        e.altKey &&
-        !e.ctrlKey &&
-        !e.metaKey &&
-        (e.key.toLowerCase() === "n" || e.key === "ArrowRight");
-      const isAltPrev =
-        e.altKey &&
-        !e.ctrlKey &&
-        !e.metaKey &&
-        (e.key.toLowerCase() === "b" || e.key === "ArrowLeft");
-      const isSpaceToggle =
-        !isTyping &&
-        tag !== "BUTTON" &&
-        tag !== "A" &&
-        !e.altKey &&
-        !e.ctrlKey &&
-        !e.metaKey &&
-        e.code === "Space";
+      const hasModifier = e.altKey || e.ctrlKey || e.metaKey;
 
-      if (isMediaPlayPause || isAltPlayPause || isSpaceToggle) {
-        if (isTyping && !isMediaPlayPause && !isAltPlayPause) return;
+      const hitPlay =
+        isMediaPlayPause ||
+        (matchesCombo(e, sc.playPause) && (!isTyping || hasModifier)) ||
+        (!isTyping &&
+          tag !== "BUTTON" &&
+          tag !== "A" &&
+          !hasModifier &&
+          e.code === "Space");
+      const hitNext =
+        isMediaNext ||
+        (matchesCombo(e, sc.nextTrack) && (!isTyping || hasModifier)) ||
+        (e.altKey && !e.ctrlKey && !e.metaKey && e.key === "ArrowRight");
+      const hitPrev =
+        isMediaPrev ||
+        (matchesCombo(e, sc.prevTrack) && (!isTyping || hasModifier)) ||
+        (e.altKey && !e.ctrlKey && !e.metaKey && e.key === "ArrowLeft");
+
+      if (hitPlay) {
         e.preventDefault();
         if (act.hasRoom) act.toggleRoomPlay();
         else act.toggleGlobalPlay();
-      } else if (isMediaNext || isAltNext) {
+      } else if (hitNext) {
         e.preventDefault();
         if (act.hasRoom) act.skipRoomTrack();
         else act.nextGlobalTrack();
-      } else if (isMediaPrev || isAltPrev) {
+      } else if (hitPrev) {
         e.preventDefault();
         if (act.hasRoom) act.prevRoomTrack();
         else act.prevGlobalTrack();
@@ -4678,6 +4756,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         addMembersToGroup,
         updateGroupAvatar,
         deleteConversation,
+        pinnedConvIds,
+        togglePinConversation,
         isConversationHiddenForMe,
         getVisibleMessagesForMe,
         acceptConversation,
@@ -4722,6 +4802,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         roomRecommendationsLoading,
         refreshRoomRecommendations,
         saveRecommendedPlaylist,
+        mediaShortcuts,
+        setMediaShortcuts,
         toastMessage,
         showToast,
         confirmDialog,

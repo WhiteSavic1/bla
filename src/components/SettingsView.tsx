@@ -56,7 +56,13 @@ export function SettingsView() {
     setHideOnlineStatus,
     muteUiSounds,
     setMuteUiSounds,
+    mediaShortcuts,
+    setMediaShortcuts,
   } = useApp();
+
+  const [recordingShortcut, setRecordingShortcut] = useState<
+    "playPause" | "nextTrack" | "prevTrack" | null
+  >(null);
 
   const [tab, setTab] = useState<
     "PROFILE" | "APPEARANCE" | "MUSIC" | "SECURITY" | "SAVED" | "LIKED"
@@ -873,6 +879,88 @@ export function SettingsView() {
                 className="h-4 w-4 accent-indigo-500"
               />
             </label>
+          </div>
+
+          {/* Müzik & Medya Tuş Kısayolları */}
+          <div className="rounded-2xl border border-white/10 bg-[#151821]/90 p-6 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-sm font-semibold text-white">
+                Müzik &amp; Medya Tuş Kısayolları
+              </h2>
+              <button
+                type="button"
+                onClick={() => {
+                  setMediaShortcuts({
+                    playPause: "Alt+P",
+                    nextTrack: "Alt+N",
+                    prevTrack: "Alt+B",
+                  });
+                  setRecordingShortcut(null);
+                  showToast("Kısayollar varsayılana sıfırlandı.");
+                }}
+                className="rounded-lg border border-white/10 px-2.5 py-1 text-[11px] text-gray-300 hover:bg-white/10"
+              >
+                Varsayılana Sıfırla
+              </button>
+            </div>
+            <p className="text-[11px] text-gray-400">
+              Site açıkken kullanmak istediğin tuş kombinasyonunu değiştirmek için ilgili kutuya tıklayıp yeni tuşlara basabilirsin. Not: Tarayıcı güvenlik kısıtlamaları nedeniyle başka bir uygulama (alttab) üzerindeyken yalnızca klavyedeki donanımsal{" "}
+              <strong className="text-gray-200">Medya Tuşları (⏯ ⏭ ⏮)</strong> çalışır; özel tuş kombinasyonları sekme odağındayken çalışır.
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {(
+                [
+                  { key: "playPause", label: "Oynat / Duraklat" },
+                  { key: "prevTrack", label: "Önceki Şarkı" },
+                  { key: "nextTrack", label: "Sonraki Şarkı" },
+                ] as const
+              ).map((item) => {
+                const isRec = recordingShortcut === item.key;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => setRecordingShortcut(isRec ? null : item.key)}
+                    onKeyDown={(e) => {
+                      if (!isRec) return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      if (["Control", "Alt", "Shift", "Meta"].includes(e.key)) {
+                        return;
+                      }
+                      const parts: string[] = [];
+                      if (e.ctrlKey) parts.push("Ctrl");
+                      if (e.altKey) parts.push("Alt");
+                      if (e.shiftKey) parts.push("Shift");
+                      const keyLabel =
+                        e.code === "Space"
+                          ? "Space"
+                          : e.key.length === 1
+                          ? e.key.toUpperCase()
+                          : e.key;
+                      parts.push(keyLabel);
+                      const combo = parts.join("+");
+                      setMediaShortcuts({
+                        ...mediaShortcuts,
+                        [item.key]: combo,
+                      });
+                      setRecordingShortcut(null);
+                      showToast(`${item.label} kısayolu "${combo}" olarak kaydedildi.`);
+                    }}
+                    className={`rounded-xl border px-3.5 py-2.5 text-left transition ${
+                      isRec
+                        ? "border-emerald-400 bg-emerald-500/15 text-emerald-200"
+                        : "border-white/10 bg-[#0F1115] text-white hover:border-indigo-500/50"
+                    }`}
+                  >
+                    <div className="text-[10px] text-gray-400">{item.label}</div>
+                    <div className="mt-0.5 text-xs font-semibold">
+                      {isRec ? "Tuşlara bas..." : mediaShortcuts[item.key]}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           <form

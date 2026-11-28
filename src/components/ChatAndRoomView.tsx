@@ -77,6 +77,8 @@ export function ChatAndRoomView() {
     addMembersToGroup,
     updateGroupAvatar,
     deleteConversation,
+    pinnedConvIds,
+    togglePinConversation,
     isConversationHiddenForMe,
     getVisibleMessagesForMe,
     sendChatMessage,
@@ -115,6 +117,7 @@ export function ChatAndRoomView() {
     roomRecommendationsLoading,
     refreshRoomRecommendations,
     saveRecommendedPlaylist,
+    mediaShortcuts,
     playlists,
     addTrackToPlaylist,
     volume,
@@ -159,6 +162,7 @@ export function ChatAndRoomView() {
   const [showLyrics, setShowLyrics] = useState(false);
   const [showRoomHistory, setShowRoomHistory] = useState(false);
   const [showQueueAdder, setShowQueueAdder] = useState(true);
+  const [chatListTab, setChatListTab] = useState<"DM" | "GROUP">("DM");
   const [showAddToPlPicker, setShowAddToPlPicker] = useState(false);
   const [lyricsLoading, setLyricsLoading] = useState(false);
   const [lyricsData, setLyricsData] = useState<{
@@ -323,8 +327,7 @@ export function ChatAndRoomView() {
       const mNum = Number(String(last.id || "").replace(/\D+/g, ""));
       if (Number.isFinite(mNum) && mNum > 0) return mNum;
     }
-    const cNum = Number(String(c.id || "").replace(/\D+/g, ""));
-    return Number.isFinite(cNum) ? cNum : 0;
+    return 0;
   };
 
   const myConversations = conversations
@@ -338,13 +341,25 @@ export function ChatAndRoomView() {
         Boolean(c.memberIds?.includes(currentUser.id));
       if (!isMine) return false;
       const otherId = getOtherPeerId(c);
-      return !blockedUserIds.includes(otherId);
+      if (blockedUserIds.includes(otherId)) return false;
+      return (c.messages || []).length > 0 || c.id === activeConversationId;
     })
     .filter((c) => !isConversationHiddenForMe(c))
-    .sort((a, b) => getConvLastActivityMs(b) - getConvLastActivityMs(a));
+    .sort((a, b) => {
+      const aPinned = pinnedConvIds.includes(a.id) ? 1 : 0;
+      const bPinned = pinnedConvIds.includes(b.id) ? 1 : 0;
+      if (aPinned !== bPinned) return bPinned - aPinned;
+      return getConvLastActivityMs(b) - getConvLastActivityMs(a);
+    });
+
+  const dmConversations = myConversations.filter((c) => !c.isGroup);
+  const groupConversations = myConversations.filter((c) => Boolean(c.isGroup));
+  const displayedConversations =
+    chatListTab === "GROUP" ? groupConversations : dmConversations;
 
   const activeConv =
     myConversations.find((c) => c.id === activeConversationId) ||
+    displayedConversations[0] ||
     myConversations[0];
   const peer =
     activeConv && !activeConv.isGroup
@@ -878,14 +893,47 @@ export function ChatAndRoomView() {
             </form>
           )}
 
-          {myConversations.length === 0 ? (
+          {/* Sohbetler / Gruplar Sekmeleri */}
+          <div className="grid grid-cols-2 gap-1 rounded-xl border border-white/10 bg-[#0F1115]/90 p-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => setChatListTab("DM")}
+              className={`flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-semibold transition ${
+                chatListTab === "DM"
+                  ? "bg-indigo-600 text-white"
+                  : "text-gray-400 hover:text-white"
+              }`}
+            >
+              <span>Sohbetler</span>
+              <span className="rounded-full bg-black/25 px-1.5 py-0.5 text-[10px]">
+                {dmConversations.length}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setChatListTab("GROUP")}
+              className={`flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-semibold transition ${
+                chatListTab === "GROUP"
+                  ? "bg-emerald-600 text-white"
+                  : "text-gray-400 hover:text-white"
+              }`}
+            >
+              <span>Gruplar</span>
+              <span className="rounded-full bg-black/25 px-1.5 py-0.5 text-[10px]">
+                {groupConversations.length}
+              </span>
+            </button>
+          </div>
+
+          {displayedConversations.length === 0 ? (
             <p className="text-xs text-gray-500">
-              Henüz sohbet yok. Akıştan bir yazıya &ldquo;Bu Hissi Konuşalım&rdquo;
-              diyerek başlatabilirsin.
+              {chatListTab === "GROUP"
+                ? "Henüz bir grup sohbetin yok."
+                : "Henüz mesajlaştığın bir sohbet yok."}
             </p>
           ) : (
             <div className="space-y-2 flex-1 min-h-0 overflow-y-auto">
-              {myConversations.map((conv) => {
+              {displayedConversations.map((conv) => {
                 const isGroup = Boolean(conv.isGroup);
                 const p = !isGroup
                   ? users.find((u) => u.id === getOtherPeerId(conv))
@@ -999,6 +1047,22 @@ export function ChatAndRoomView() {
                           })()}
                         </div>
                       </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => togglePinConversation(conv.id)}
+                      title={
+                        pinnedConvIds.includes(conv.id)
+                          ? "Sabitlemeyi Kaldır"
+                          : "En Üste Sabitle"
+                      }
+                      className={`rounded-lg p-1.5 shrink-0 transition ${
+                        pinnedConvIds.includes(conv.id)
+                          ? "text-emerald-400 bg-emerald-500/15 hover:bg-emerald-500/25"
+                          : "text-gray-500 hover:bg-white/10 hover:text-gray-300"
+                      }`}
+                    >
+                      <Pin className="h-3.5 w-3.5" />
                     </button>
                     <button
                       onClick={() =>
@@ -2549,9 +2613,8 @@ export function ChatAndRoomView() {
                   </button>
                 </div>
                 <div className="px-1 text-[10px] text-gray-500">
-                  Kısayollar: <span className="text-gray-400">Alt+P</span> Durdur/Başlat ·{" "}
-                  <span className="text-gray-400">Alt+B / Alt+N</span> Önceki/Sonraki ·{" "}
-                  <span className="text-gray-400">Medya Tuşları</span> alttab&apos;da aktif
+                  Kısayollar: <span className="text-gray-400">{mediaShortcuts.playPause}</span> Durdur/Başlat ·{" "}
+                  <span className="text-gray-400">{mediaShortcuts.prevTrack} / {mediaShortcuts.nextTrack}</span> Önceki/Sonraki
                 </div>
               </div>
             )}

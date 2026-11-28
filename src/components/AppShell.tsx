@@ -97,7 +97,12 @@ export function AppShell() {
   });
 
   const sortedFeedPosts = React.useMemo(() => {
-    let list = filteredPosts;
+    const getPostTs = (p: (typeof filteredPosts)[number]) => {
+      if (typeof p.createdAtMs === "number" && p.createdAtMs > 0) return p.createdAtMs;
+      const num = Number(String(p.id || "").replace(/\D+/g, ""));
+      return Number.isFinite(num) && num > 1000000000 ? num : 0;
+    };
+    let list = [...filteredPosts].sort((a, b) => getPostTs(b) - getPostTs(a));
     if (feedSort === "MUSIC") {
       list = list.filter((p) => Boolean(p.attachedTrack));
     } else if (feedSort === "POPULAR") {
