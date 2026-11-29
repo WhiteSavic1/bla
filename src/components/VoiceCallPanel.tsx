@@ -790,7 +790,7 @@ export function VoiceCallPanel() {
       newTrack.enabled = !isMuted && !isDeafenedRef.current;
       peersRef.current.forEach((entry) => {
         entry.pc.getSenders().forEach((sender) => {
-          if (sender.track?.kind === "audio") {
+          if (sender.track?.kind === "audio" && sender !== entry.screenAudioSender) {
             sender.replaceTrack(newTrack).catch(() => {});
           }
         });
@@ -1006,6 +1006,9 @@ export function VoiceCallPanel() {
               if (entry.audioCtx.state === "suspended") {
                 entry.audioCtx.resume().catch(() => {});
               }
+              if (audioOutputDeviceIdRef.current) {
+                applySinkId(entry.audioCtx, audioOutputDeviceIdRef.current);
+              }
               const sSrc = entry.audioCtx.createMediaStreamSource(stream);
               const sGain = entry.audioCtx.createGain();
               sGain.gain.value =
@@ -1054,6 +1057,9 @@ export function VoiceCallPanel() {
             }
             if (entry.audioCtx.state === "suspended") {
               entry.audioCtx.resume().catch(() => {});
+            }
+            if (audioOutputDeviceIdRef.current) {
+              applySinkId(entry.audioCtx, audioOutputDeviceIdRef.current);
             }
             const src = entry.audioCtx.createMediaStreamSource(stream);
             const gain = entry.audioCtx.createGain();

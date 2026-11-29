@@ -72,7 +72,8 @@ export function AudioDeviceSelector({
 
   useEffect(() => {
     if (!open) return;
-    loadDevices(false);
+    const missingIds = [...inputs, ...outputs].some((d) => !d.deviceId || !d.label);
+    loadDevices(missingIds);
     const onDocClick = (e: MouseEvent) => {
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
         setOpen(false);
