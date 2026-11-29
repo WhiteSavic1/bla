@@ -269,7 +269,7 @@ export async function GET(req: NextRequest) {
     getDeezerRadioRecommendations(title, artist),
   ]);
 
-  const combined = [...deezerRadio, ...ytMix];
+  const combined = [...ytMix, ...deezerRadio];
   const curArtistNorm = normalize(artist);
   const seen = new Set<string>();
   const artistCounts = new Map<string, number>();

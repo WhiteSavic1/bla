@@ -369,13 +369,27 @@ export function ListeningRoomAudioHost() {
           }
           return;
         }
-        if (data?.event === "onStateChange" && data?.info === 0) {
+        if (data?.event === "onStateChange") {
           const cur = listeningRoomRef.current;
           const joined = (cur.participantIds || []).includes(currentUser.id);
-          const key = `${cur.currentTrack?.id || ""}_${cur.positionUpdatedAt || 0}`;
-          if (joined && cur.isPlaying && lastAutoSkipKeyRef.current !== key) {
-            lastAutoSkipKeyRef.current = key;
-            skipRoomTrackRef.current(true);
+          if (data?.info === 0) {
+            const key = `${cur.currentTrack?.id || ""}_${cur.positionUpdatedAt || 0}`;
+            if (joined && cur.isPlaying && lastAutoSkipKeyRef.current !== key) {
+              lastAutoSkipKeyRef.current = key;
+              skipRoomTrackRef.current(true);
+            }
+            return;
+          }
+          if (
+            joined &&
+            cur.isPlaying &&
+            (data?.info === 5 || data?.info === -1)
+          ) {
+            const win = roomYoutubeRef.current?.contentWindow;
+            win?.postMessage(
+              JSON.stringify({ event: "command", func: "playVideo", args: [] }),
+              "*"
+            );
           }
           return;
         }
@@ -476,14 +490,23 @@ export function ListeningRoomAudioHost() {
   if (ytId && !initialRoomYtIdRef.current) {
     initialRoomYtIdRef.current = ytId;
   }
-  if (!ytId) {
+  if (!isJoinedRoom) {
     initialRoomYtIdRef.current = null;
     lastLoadedRoomYtIdRef.current = null;
   }
 
   // Mevcut YouTube iframe'i kapatmadan sonraki şarkıyı loadVideoById ile yükle (arka planda ses kesilmez)
   useEffect(() => {
-    if (!ytId) return;
+    if (!ytId) {
+      const win = roomYoutubeRef.current?.contentWindow;
+      if (win) {
+        win.postMessage(
+          JSON.stringify({ event: "command", func: "pauseVideo", args: [] }),
+          "*"
+        );
+      }
+      return;
+    }
     if (!lastLoadedRoomYtIdRef.current) {
       lastLoadedRoomYtIdRef.current = ytId;
       return;
@@ -512,7 +535,12 @@ export function ListeningRoomAudioHost() {
       }),
       "*"
     );
-    if (!listeningRoom.isPlaying) {
+    if (listeningRoom.isPlaying) {
+      win.postMessage(
+        JSON.stringify({ event: "command", func: "playVideo", args: [] }),
+        "*"
+      );
+    } else {
       win.postMessage(
         JSON.stringify({ event: "command", func: "pauseVideo", args: [] }),
         "*"

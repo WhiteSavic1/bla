@@ -911,11 +911,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const inFlightSyncsRef = useRef<number>(0);
   const pendingSyncBodyRef = useRef<string | null>(null);
   const deletedIdsRef = useRef<Set<string>>(new Set());
+  const bumpLocalMutation = () => {
+    syncVersionRef.current += 1;
+    lastLocalMutationAtRef.current = Date.now();
+  };
+
   const markDeletedId = (id: string) => {
     if (id) {
       deletedIdsRef.current.add(id);
-      lastLocalMutationAtRef.current = Date.now();
-      syncVersionRef.current += 1;
+      bumpLocalMutation();
       try {
         const arr = Array.from(deletedIdsRef.current).slice(-500);
         localStorage.setItem("satir_arasi_deleted_ids_v1", JSON.stringify(arr));
@@ -3135,6 +3139,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       createdAtMs: nowMs,
     };
     setPosts((prev) => [newPost, ...prev]);
+    bumpLocalMutation();
     if (post.status === "PUBLISHED") {
       awardXp(20);
       updateQuestProgress((p) => ({
@@ -3428,6 +3433,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       likes: [],
       createdAt: "Az önce",
     };
+    bumpLocalMutation();
     setPlaylists((prev) => [newPl, ...prev]);
     showToast(`"${newPl.title}" müzik listesi oluşturuldu!`);
   };
@@ -4856,12 +4862,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  const recSeqRef = useRef(0);
   const refreshRoomRecommendations = async () => {
     const cur = listeningRoom.currentTrack;
     if (!cur) {
       setRoomRecommendedTracks([]);
       return;
     }
+    const seq = ++recSeqRef.current;
     setRoomRecommendationsLoading(true);
     try {
       const apiBase = activeApiUrl || fallbackApiUrl || "";
@@ -4879,6 +4887,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         `${apiBase}/api/music-recommend?${params.toString()}`,
         { cache: "no-store" }
       );
+      if (seq !== recSeqRef.current) return;
       let results: TrackInfo[] = [];
       if (res.ok) {
         const data = (await res.json()) as { results?: TrackInfo[] };
@@ -4903,11 +4912,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         filtered.push(t);
         if (filtered.length >= 10) break;
       }
-      setRoomRecommendedTracks(filtered);
+      if (filtered.length > 0 || roomRecommendedTracksRef.current.length === 0) {
+        setRoomRecommendedTracks(filtered);
+      }
     } catch {
       // ignore network errors
     } finally {
-      setRoomRecommendationsLoading(false);
+      if (seq === recSeqRef.current) {
+        setRoomRecommendationsLoading(false);
+      }
     }
   };
 
@@ -5139,6 +5152,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       createdAtMs: now,
     };
     setCommunityRooms((prev) => [room, ...prev]);
+    bumpLocalMutation();
     setActiveCommunityRoomId(room.id);
     awardXp(25);
     updateQuestProgress((p) => ({ ...p, weeklyRooms: p.weeklyRooms + 1 }));
