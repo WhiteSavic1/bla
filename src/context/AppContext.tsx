@@ -293,6 +293,8 @@ interface AppContextValue {
   startDirectChatFromProfile: (peerId: string) => void;
   createGroupConversation: (groupName: string, memberIds: string[]) => void;
   addMembersToGroup: (convId: string, newMemberIds: string[]) => void;
+  removeMemberFromGroup: (convId: string, memberId: string) => void;
+  leaveGroupConversation: (convId: string) => void;
   updateGroupAvatar: (convId: string, avatarUrl: string) => void;
   deleteConversation: (convId: string) => void;
   pinnedConvIds: string[];
@@ -339,6 +341,7 @@ interface AppContextValue {
   addToRoomQueue: (track: TrackInfo) => void;
   prevRoomTrack: () => void;
   skipRoomTrack: (autoAdvance?: boolean) => void;
+  voteSkipRoomTrack: () => void;
   roomPlayMode: PlaybackMode;
   setRoomPlayMode: (mode: PlaybackMode) => void;
   audioInputDeviceId: string;
@@ -3540,6 +3543,62 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     showToast("Grup üyeleri güncellendi.");
   };
 
+  const removeMemberFromGroup = (convId: string, memberId: string) => {
+    if (!memberId || memberId === currentUser.id) return;
+    setConversations((prev) => {
+      const next = prev.map((c) => {
+        if (c.id !== convId || !c.isGroup) return c;
+        return {
+          ...c,
+          memberIds: (c.memberIds || []).filter((id) => id !== memberId),
+        };
+      });
+      const apiBase = activeApiUrl || fallbackApiUrl || "";
+      lastLocalMutationAtRef.current = Date.now();
+      syncVersionRef.current += 1;
+      inFlightSyncsRef.current += 1;
+      fetch(`${apiBase}/api/sync`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ conversations: next }),
+      })
+        .catch(() => {})
+        .finally(() => {
+          inFlightSyncsRef.current = Math.max(0, inFlightSyncsRef.current - 1);
+        });
+      return next;
+    });
+    showToast("Üye gruptan çıkarıldı.");
+  };
+
+  const leaveGroupConversation = (convId: string) => {
+    setConversations((prev) => {
+      const next = prev.map((c) => {
+        if (c.id !== convId || !c.isGroup) return c;
+        return {
+          ...c,
+          memberIds: (c.memberIds || []).filter((id) => id !== currentUser.id),
+        };
+      });
+      const apiBase = activeApiUrl || fallbackApiUrl || "";
+      lastLocalMutationAtRef.current = Date.now();
+      syncVersionRef.current += 1;
+      inFlightSyncsRef.current += 1;
+      fetch(`${apiBase}/api/sync`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ conversations: next }),
+      })
+        .catch(() => {})
+        .finally(() => {
+          inFlightSyncsRef.current = Math.max(0, inFlightSyncsRef.current - 1);
+        });
+      return next;
+    });
+    if (activeConversationId === convId) setActiveConversationId(null);
+    showToast("Gruptan ayrıldın.");
+  };
+
   const updateGroupAvatar = (convId: string, avatarUrl: string) => {
     if (!requireAuthAction()) return;
     setConversations((prev) =>
@@ -4098,11 +4157,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           prev.currentTrack && prev.currentTrack.id !== track.id
             ? [...(prev.history || []).slice(-29), prev.currentTrack]
             : prev.history || [],
-        currentTrack: track,
+        currentTrack: {
+          ...track,
+          addedByNickname: track.addedByNickname || currentUser.nickname,
+        },
         isPlaying: true,
         positionSec: 0,
         positionUpdatedAt: Date.now(),
         seekNonce: (prev.seekNonce || 0) + 1,
+        skipVotes: [],
       }),
       true
     );
@@ -4236,7 +4299,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
       return {
         ...prev,
-        queue: [...prev.queue, track],
+        queue: [
+          ...prev.queue,
+          { ...track, addedByNickname: track.addedByNickname || currentUser.nickname },
+        ],
       };
     });
     showToast(
@@ -4361,6 +4427,31 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           refreshRoomRecommendations();
         }, 300);
       }
+    }
+  };
+
+  const voteSkipRoomTrack = () => {
+    let shouldSkip = false;
+    updateRoomAndSync((prev) => {
+      if (!prev.currentTrack) return prev;
+      const curVotes = prev.skipVotes || [];
+      const hasVoted = curVotes.includes(currentUser.id);
+      const nextVotes = hasVoted
+        ? curVotes.filter((id) => id !== currentUser.id)
+        : [...curVotes, currentUser.id];
+      const needed = Math.max(
+        1,
+        Math.ceil((prev.participantIds?.length || 1) / 2)
+      );
+      if (nextVotes.length >= needed) {
+        shouldSkip = true;
+        return { ...prev, skipVotes: [] };
+      }
+      return { ...prev, skipVotes: nextVotes };
+    });
+    if (shouldSkip) {
+      skipRoomTrack(false);
+      showToast("Geçme oyu tamamlandı, sıradaki şarkıya geçildi!");
     }
   };
 
@@ -4746,6 +4837,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         startDirectChatFromProfile,
         createGroupConversation,
         addMembersToGroup,
+        removeMemberFromGroup,
+        leaveGroupConversation,
         updateGroupAvatar,
         deleteConversation,
         pinnedConvIds,
@@ -4782,6 +4875,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         addToRoomQueue,
         prevRoomTrack,
         skipRoomTrack,
+        voteSkipRoomTrack,
         roomPlayMode,
         setRoomPlayMode,
         audioInputDeviceId,

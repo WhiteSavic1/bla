@@ -37,6 +37,9 @@ import {
   Radio,
   RefreshCw,
   Sparkles,
+  Search,
+  LogOut,
+  Vote,
 } from "lucide-react";
 import { useApp } from "@/context/AppContext";
 import { AudioDeviceSelector } from "@/components/AudioDeviceSelector";
@@ -75,6 +78,8 @@ export function ChatAndRoomView() {
     rejectConversation,
     createGroupConversation,
     addMembersToGroup,
+    removeMemberFromGroup,
+    leaveGroupConversation,
     updateGroupAvatar,
     deleteConversation,
     pinnedConvIds,
@@ -109,6 +114,7 @@ export function ChatAndRoomView() {
     addToRoomQueue,
     prevRoomTrack,
     skipRoomTrack,
+    voteSkipRoomTrack,
     roomPlayMode,
     setRoomPlayMode,
     roomAutoRadio,
@@ -163,6 +169,9 @@ export function ChatAndRoomView() {
   const [showRoomHistory, setShowRoomHistory] = useState(false);
   const [showQueueAdder, setShowQueueAdder] = useState(true);
   const [chatListTab, setChatListTab] = useState<"DM" | "GROUP">("DM");
+  const [showChatSearch, setShowChatSearch] = useState(false);
+  const [chatSearchQuery, setChatSearchQuery] = useState("");
+  const [showChatMedia, setShowChatMedia] = useState(false);
   const [showAddToPlPicker, setShowAddToPlPicker] = useState(false);
   const [lyricsLoading, setLyricsLoading] = useState(false);
   const [lyricsData, setLyricsData] = useState<{
@@ -1170,7 +1179,37 @@ export function ChatAndRoomView() {
                   </button>
                 )}
 
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowChatSearch((v) => !v);
+                      setShowChatMedia(false);
+                    }}
+                    title="Mesajlarda Ara"
+                    className={`rounded-xl border p-2 transition ${
+                      showChatSearch
+                        ? "border-indigo-500/40 bg-indigo-500/20 text-indigo-200"
+                        : "border-white/10 bg-white/5 text-gray-300 hover:bg-white/10"
+                    }`}
+                  >
+                    <Search className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowChatMedia((v) => !v);
+                      setShowChatSearch(false);
+                    }}
+                    title="Paylaşılan Şarkılar & Medya"
+                    className={`rounded-xl border p-2 transition ${
+                      showChatMedia
+                        ? "border-emerald-500/40 bg-emerald-500/20 text-emerald-200"
+                        : "border-white/10 bg-white/5 text-gray-300 hover:bg-white/10"
+                    }`}
+                  >
+                    <Music className="h-3.5 w-3.5" />
+                  </button>
                   {(activeConv.isGroup || (peer && friendIds.includes(peer.id))) && (
                     <button
                       type="button"
@@ -1216,20 +1255,152 @@ export function ChatAndRoomView() {
                 </div>
               </div>
 
-              {/* Gruba Sonradan Arkadaş Ekleme Paneli */}
-              {activeConv.isGroup && showAddGroupMembers && (
-                <div className="border-b border-indigo-500/25 bg-indigo-950/25 px-4 py-3 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-indigo-200">
-                      Gruba Arkadaş Ekle
-                    </span>
+              {/* Sohbet İçi Mesaj Arama Çubuğu */}
+              {showChatSearch && (
+                <div className="flex items-center gap-2 border-b border-white/10 bg-[#0F1115]/90 px-4 py-2">
+                  <Search className="h-3.5 w-3.5 text-gray-400 shrink-0" />
+                  <input
+                    type="text"
+                    value={chatSearchQuery}
+                    onChange={(e) => setChatSearchQuery(e.target.value)}
+                    placeholder="Bu sohbette mesaj ara..."
+                    autoFocus
+                    className="flex-1 bg-transparent text-xs text-white placeholder-gray-500 focus:outline-none"
+                  />
+                  {chatSearchQuery && (
                     <button
                       type="button"
-                      onClick={() => setShowAddGroupMembers(false)}
+                      onClick={() => setChatSearchQuery("")}
                       className="text-gray-400 hover:text-white"
                     >
                       <X className="h-3.5 w-3.5" />
                     </button>
+                  )}
+                </div>
+              )}
+
+              {/* Paylaşılan Medya & Şarkılar Galerisi */}
+              {showChatMedia && (() => {
+                const visMsgs = getVisibleMessagesForMe(activeConv).filter(
+                  (m) => !blockedUserIds.includes(m.senderId)
+                );
+                const sharedTracks = visMsgs.filter((m) => Boolean(m.track));
+                const sharedFiles = visMsgs.filter((m) => Boolean(m.attachment));
+                return (
+                  <div className="max-h-52 overflow-y-auto border-b border-emerald-500/20 bg-[#0F1115]/95 px-4 py-3 space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-emerald-300">
+                        Paylaşılan Şarkılar ({sharedTracks.length}) &amp; Dosyalar ({sharedFiles.length})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setShowChatMedia(false)}
+                        className="text-gray-400 hover:text-white"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                    {sharedTracks.length === 0 && sharedFiles.length === 0 ? (
+                      <p className="text-[11px] text-gray-500">
+                        Bu sohbette henüz paylaşılan şarkı veya dosya yok.
+                      </p>
+                    ) : (
+                      <div className="space-y-1.5">
+                        {sharedTracks.slice(-10).reverse().map((m) => (
+                          <button
+                            key={`media_tr_${m.id}`}
+                            type="button"
+                            onClick={() => m.track && playGlobalTrack(m.track)}
+                            className="flex w-full items-center justify-between gap-2 rounded-lg bg-white/5 px-2.5 py-1.5 text-left text-[11px] text-gray-200 hover:bg-emerald-500/15"
+                          >
+                            <span className="truncate">
+                              🎵 {m.track?.title}
+                              {m.track?.artist ? ` — ${m.track.artist}` : ""}
+                            </span>
+                            <Play className="h-3 w-3 shrink-0 text-emerald-400" />
+                          </button>
+                        ))}
+                        {sharedFiles.slice(-8).reverse().map((m) => (
+                          <div
+                            key={`media_fl_${m.id}`}
+                            className="flex items-center justify-between gap-2 rounded-lg bg-white/5 px-2.5 py-1.5 text-[11px] text-gray-300"
+                          >
+                            <span className="truncate">📎 {m.attachment?.name}</span>
+                            {m.attachment?.dataUrl && (
+                              <a
+                                href={m.attachment.dataUrl}
+                                download={m.attachment.name}
+                                className="shrink-0 text-indigo-300 hover:underline"
+                              >
+                                İndir
+                              </a>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {/* Gruba Sonradan Arkadaş Ekleme & Üye Yönetimi Paneli */}
+              {activeConv.isGroup && showAddGroupMembers && (
+                <div className="border-b border-indigo-500/25 bg-indigo-950/25 px-4 py-3 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-indigo-200">
+                      Grup Üyeleri &amp; Arkadaş Ekle
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          requestConfirm({
+                            title: "Gruptan Ayrıl",
+                            message: "Bu gruptan ayrılmak istediğine emin misin?",
+                            confirmLabel: "Ayrıl",
+                            onConfirm: () => {
+                              leaveGroupConversation(activeConv.id);
+                              setShowAddGroupMembers(false);
+                            },
+                          })
+                        }
+                        className="flex items-center gap-1 rounded-lg bg-rose-500/20 px-2 py-0.5 text-[10px] font-medium text-rose-300 hover:bg-rose-500/30"
+                      >
+                        <LogOut className="h-3 w-3" />
+                        <span>Gruptan Ayrıl</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowAddGroupMembers(false)}
+                        className="text-gray-400 hover:text-white"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(activeConv.memberIds || []).map((mid) => {
+                      const mu = users.find((u) => u.id === mid);
+                      const isMe = mid === currentUser.id;
+                      return (
+                        <span
+                          key={`gm_${mid}`}
+                          className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2 py-0.5 text-[11px] text-gray-200"
+                        >
+                          <span>{mu?.nickname || "Üye"}{isMe ? " (Sen)" : ""}</span>
+                          {!isMe && (
+                            <button
+                              type="button"
+                              title="Gruptan Çıkar"
+                              onClick={() => removeMemberFromGroup(activeConv.id, mid)}
+                              className="text-gray-400 hover:text-rose-300"
+                            >
+                              <X className="h-3 w-3" />
+                            </button>
+                          )}
+                        </span>
+                      );
+                    })}
                   </div>
                   {(() => {
                     const existingIds = new Set(activeConv.memberIds || []);
@@ -1336,6 +1507,15 @@ export function ChatAndRoomView() {
                 >
                 {getVisibleMessagesForMe(activeConv)
                   .filter((m) => !blockedUserIds.includes(m.senderId))
+                  .filter((m) => {
+                    if (!showChatSearch || !chatSearchQuery.trim()) return true;
+                    const q = chatSearchQuery.trim().toLowerCase();
+                    return (
+                      m.body.toLowerCase().includes(q) ||
+                      Boolean(m.track?.title?.toLowerCase().includes(q)) ||
+                      Boolean(m.track?.artist?.toLowerCase().includes(q))
+                    );
+                  })
                   .map((m, idx, filteredMsgs) => {
                   const isMe = m.senderId === currentUser.id;
                   const prevMsg = idx > 0 ? filteredMsgs[idx - 1] : null;
@@ -2108,6 +2288,17 @@ export function ChatAndRoomView() {
                 {listeningRoom.currentTrack?.artist && (
                   <div className="truncate text-xs text-gray-400">
                     {listeningRoom.currentTrack.artist}
+                    {listeningRoom.currentTrack.addedByNickname && (
+                      <span className="ml-1.5 text-[10px] text-emerald-300/80">
+                        · Ekleyen: {listeningRoom.currentTrack.addedByNickname}
+                      </span>
+                    )}
+                  </div>
+                )}
+                {isJoinedRoom && (
+                  <div className="mt-0.5 inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-medium text-emerald-300">
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                    <span>Senkronize</span>
                   </div>
                 )}
               </div>
@@ -2201,6 +2392,31 @@ export function ChatAndRoomView() {
                 >
                   <RotateCcw className="h-4 w-4" />
                 </button>
+                {listeningRoom.currentTrack && (() => {
+                  const votes = listeningRoom.skipVotes || [];
+                  const needed = Math.max(
+                    1,
+                    Math.ceil(((listeningRoom.participantIds || []).length || 1) / 2)
+                  );
+                  const voted = votes.includes(currentUser.id);
+                  return (
+                    <button
+                      type="button"
+                      onClick={voteSkipRoomTrack}
+                      title="Geçme Oyu Ver"
+                      className={`flex items-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-medium transition ${
+                        voted
+                          ? "bg-amber-500/25 text-amber-200 border border-amber-500/40"
+                          : "bg-white/10 text-gray-200 hover:bg-white/20"
+                      }`}
+                    >
+                      <Vote className="h-3.5 w-3.5" />
+                      <span>
+                        {votes.length}/{needed}
+                      </span>
+                    </button>
+                  );
+                })()}
                 <button
                   onClick={prevRoomTrack}
                   disabled={!(listeningRoom.history && listeningRoom.history.length > 0)}
@@ -2654,6 +2870,7 @@ export function ChatAndRoomView() {
                         <span className="truncate">
                           {idx + 1}. {q.title}
                           {q.artist ? ` — ${q.artist}` : ""}
+                          {q.addedByNickname ? ` (${q.addedByNickname})` : ""}
                         </span>
                       </button>
                       <div className="flex items-center gap-0.5 shrink-0">

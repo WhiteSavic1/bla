@@ -32,6 +32,7 @@ export function ProfileView() {
     users,
     currentUser,
     posts,
+    playlists,
     activeProfileAudio,
     toggleMuteProfileAudio,
     replayProfileAudio,
@@ -113,6 +114,43 @@ export function ProfileView() {
   const userPosts = posts.filter(
     (p) => p.authorId === user.id && (isOwnProfile || p.status === "PUBLISHED")
   );
+
+  const musicCompatPct = React.useMemo(() => {
+    if (isOwnProfile) return null;
+    const norm = (s?: string) => (s || "").trim().toLowerCase();
+    const collectTokens = (uid: string) => {
+      const tokens = new Set<string>();
+      const u = users.find((x) => x.id === uid);
+      if (u?.pinnedTrack?.artist) tokens.add(`a:${norm(u.pinnedTrack.artist)}`);
+      if (u?.pinnedTrack?.title) tokens.add(`t:${norm(u.pinnedTrack.title)}`);
+      if (u?.profileAudio?.artist) tokens.add(`a:${norm(u.profileAudio.artist)}`);
+      posts
+        .filter((p) => p.authorId === uid && p.status === "PUBLISHED")
+        .forEach((p) => {
+          if (p.attachedTrack?.artist) tokens.add(`a:${norm(p.attachedTrack.artist)}`);
+          if (p.attachedTrack?.title) tokens.add(`t:${norm(p.attachedTrack.title)}`);
+          p.moodTags.forEach((m) => tokens.add(`m:${norm(m)}`));
+        });
+      playlists
+        .filter((pl) => pl.authorId === uid)
+        .forEach((pl) =>
+          pl.tracks.forEach((tr) => {
+            if (tr.artist) tokens.add(`a:${norm(tr.artist)}`);
+            if (tr.title) tokens.add(`t:${norm(tr.title)}`);
+          })
+        );
+      return tokens;
+    };
+    const mine = collectTokens(currentUser.id);
+    const theirs = collectTokens(user.id);
+    if (mine.size === 0 || theirs.size === 0) return null;
+    let shared = 0;
+    theirs.forEach((tok) => {
+      if (mine.has(tok)) shared += 1;
+    });
+    const union = new Set([...mine, ...theirs]).size;
+    return Math.min(99, Math.max(15, Math.round((shared / Math.max(1, Math.min(mine.size, theirs.size))) * 85) + (union > 0 ? 15 : 0)));
+  }, [isOwnProfile, users, posts, playlists, currentUser.id, user.id]);
 
   return (
     <div className="mx-auto max-w-3xl px-4 pt-18 pb-28 space-y-6">
@@ -229,6 +267,12 @@ export function ProfileView() {
                 {blockedUserIds.includes(user.id) ? "Engeli Kaldır" : "Engelle"}
               </span>
             </button>
+            {musicCompatPct !== null && (
+              <span className="flex items-center gap-1 rounded-xl border border-emerald-500/30 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-300">
+                <Music className="h-3.5 w-3.5" />
+                <span>Müzik Uyumu: %{musicCompatPct}</span>
+              </span>
+            )}
           </div>
         )}
       </div>

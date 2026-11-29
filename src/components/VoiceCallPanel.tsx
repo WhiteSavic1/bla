@@ -11,6 +11,7 @@ import {
   Monitor,
   MonitorOff,
   Maximize2,
+  PictureInPicture2,
   Volume2,
   X,
   ShieldCheck,
@@ -1151,6 +1152,13 @@ export function VoiceCallPanel() {
           clearTimeout(entry.disconnectTimer);
           entry.disconnectTimer = null;
         }
+        try {
+          if (pc.signalingState !== "closed" && typeof pc.restartIce === "function") {
+            pc.restartIce();
+          }
+        } catch {
+          // ignore
+        }
         entry.connected = false;
         recomputePeerConnected();
       } else if (
@@ -1165,10 +1173,17 @@ export function VoiceCallPanel() {
               pc.iceConnectionState !== "connected" &&
               pc.iceConnectionState !== "completed"
             ) {
+              try {
+                if (pc.signalingState !== "closed" && typeof pc.restartIce === "function") {
+                  pc.restartIce();
+                }
+              } catch {
+                // ignore
+              }
               entry.connected = false;
               recomputePeerConnected();
             }
-          }, 4000);
+          }, 3000);
         }
       }
     };
@@ -2550,6 +2565,22 @@ export function VoiceCallPanel() {
               <span className="tabular-nums">
                 {streamMuted ? "0%" : `%${streamVolume}`}
               </span>
+            </button>
+            <button
+              type="button"
+              title="Küçük Pencere (Picture-in-Picture)"
+              onClick={() => {
+                const vid = remoteVideoRef.current;
+                if (!vid) return;
+                if (document.pictureInPictureElement) {
+                  document.exitPictureInPicture().catch(() => {});
+                } else if (typeof vid.requestPictureInPicture === "function") {
+                  vid.requestPictureInPicture().catch(() => {});
+                }
+              }}
+              className="rounded-lg bg-black/70 p-1.5 text-white hover:bg-black/90"
+            >
+              <PictureInPicture2 className="h-3.5 w-3.5" />
             </button>
             <button
               type="button"

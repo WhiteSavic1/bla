@@ -23,6 +23,7 @@ export interface TrackInfo {
   synthMood?: "melancholy" | "night" | "hope" | "rain";
   startSec?: number;
   endSec?: number;
+  addedByNickname?: string;
 }
 
 export interface ProfileAudioConfig {
@@ -178,6 +179,7 @@ export interface ListeningRoomState {
   positionSec?: number;
   positionUpdatedAt?: number;
   seekNonce?: number;
+  skipVotes?: string[];
   restartNonce?: number;
   participantIds?: string[];
   history?: TrackInfo[];
