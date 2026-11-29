@@ -20,6 +20,8 @@ import {
   HighlightColor,
   JournalLockConfig,
   ListeningRoomState,
+  ModerationSanction,
+  CommunityRoom,
   Playlist,
   Post,
   PrivateNote,
@@ -123,22 +125,86 @@ interface AppContextValue {
 
   // Reports (Paylaşım / Hesap Bildirme)
   reports: ReportItem[];
+  reportModalTarget: {
+    targetType: "POST" | "USER" | "COMMENT" | "ROOM";
+    targetId: string;
+    targetLabel: string;
+    defaultReason?: string;
+  } | null;
+  closeReportModal: () => void;
   submitReport: (
-    targetType: "POST" | "USER" | "COMMENT",
+    targetType: "POST" | "USER" | "COMMENT" | "ROOM",
     targetId: string,
     targetLabel: string,
-    reason: string
+    reason?: string
   ) => void;
+  confirmSubmitReport: (category: string, customReason: string) => void;
   resolveReport: (reportId: string) => void;
   adminDeletePost: (postId: string) => void;
   adminDeleteComment: (postId: string, commentId: string) => void;
   bannedUserIds: string[];
   mutedUserIds: string[];
-  adminBanUser: (userId: string) => void;
+  muteSanctions: Record<string, ModerationSanction>;
+  banSanctions: Record<string, ModerationSanction>;
+  bannedDeviceIds: string[];
+  isUserMuted: (userId: string) => boolean;
+  isUserBanned: (userId: string) => boolean;
+  currentBanInfo: ModerationSanction | null;
+  isDeviceBanned: boolean;
+  adminBanUser: (
+    userId: string,
+    durationMs?: number | null,
+    reason?: string,
+    banDevice?: boolean
+  ) => void;
   adminUnbanUser: (userId: string) => void;
-  adminMuteUser: (userId: string) => void;
+  adminMuteUser: (
+    userId: string,
+    durationMs?: number | null,
+    reason?: string
+  ) => void;
   adminUnmuteUser: (userId: string) => void;
   adminDeleteUser: (userId: string) => void;
+
+  // XP, Seviye & Görevler
+  xpByUser: Record<string, number>;
+  getUserXp: (userId: string) => number;
+  getUserLevel: (userId: string) => number;
+  questProgress: {
+    lastLoginDate: string;
+    dailyDate: string;
+    dailyPosts: number;
+    dailyNotes: number;
+    dailyMessages: number;
+    weekKey: string;
+    weeklyPosts: number;
+    weeklyNotes: number;
+    weeklyRooms: number;
+    claimedIds: string[];
+  };
+  claimQuestReward: (questId: string, xpAmount: number) => void;
+
+  // Topluluk Sunucuları & Açık/Geçici Odalar
+  communityRooms: CommunityRoom[];
+  activeCommunityRoomId: string | null;
+  setActiveCommunityRoomId: (id: string | null) => void;
+  createCommunityRoom: (cfg: {
+    kind: "COMMUNITY" | "TEMP_ROOM";
+    name: string;
+    description?: string;
+    access: "PUBLIC" | "FRIENDS" | "PASSCODE";
+    passcode?: string;
+    maxMembers: 5 | 10 | 0;
+    mode: "TEXT" | "VOICE";
+  }) => boolean;
+  joinCommunityRoom: (roomId: string, passcode?: string) => boolean;
+  leaveCommunityRoom: (roomId: string) => void;
+  sendCommunityMessage: (roomId: string, body: string) => void;
+  toggleCommunityRoomMode: (roomId: string) => void;
+  requestToSpeakInRoom: (roomId: string) => void;
+  grantRoomSpeaker: (roomId: string, userId: string, allow: boolean) => void;
+  grantRoomScreenShare: (roomId: string, userId: string, allow: boolean) => void;
+  deleteCommunityRoom: (roomId: string) => void;
   themeMode: "SYSTEM" | "DARK" | "LIGHT";
   resolvedTheme: "dark" | "light";
   setThemeMode: (mode: "SYSTEM" | "DARK" | "LIGHT") => void;
@@ -663,6 +729,33 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const [bannedUserIds, setBannedUserIds] = useState<string[]>([]);
   const [mutedUserIds, setMutedUserIds] = useState<string[]>([]);
+  const [muteSanctions, setMuteSanctions] = useState<Record<string, ModerationSanction>>({});
+  const [banSanctions, setBanSanctions] = useState<Record<string, ModerationSanction>>({});
+  const [bannedDeviceIds, setBannedDeviceIds] = useState<string[]>([]);
+  const [userDeviceIds, setUserDeviceIds] = useState<Record<string, string[]>>({});
+  const [xpByUser, setXpByUser] = useState<Record<string, number>>({});
+  const [communityRooms, setCommunityRooms] = useState<CommunityRoom[]>([]);
+  const [activeCommunityRoomId, setActiveCommunityRoomId] = useState<string | null>(null);
+  const [reportModalTarget, setReportModalTarget] = useState<{
+    targetType: "POST" | "USER" | "COMMENT" | "ROOM";
+    targetId: string;
+    targetLabel: string;
+    defaultReason?: string;
+  } | null>(null);
+
+  const [deviceId] = useState<string>(() => {
+    if (typeof window === "undefined") return "";
+    try {
+      let existing = localStorage.getItem("satir_arasi_device_id_v1");
+      if (!existing) {
+        existing = `dev_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+        localStorage.setItem("satir_arasi_device_id_v1", existing);
+      }
+      return existing;
+    } catch {
+      return "";
+    }
+  });
   const [themeMode, setThemeModeState] = useState<"SYSTEM" | "DARK" | "LIGHT">(
     "SYSTEM"
   );
@@ -682,7 +775,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setSystemPrefersDark(mq.matches);
     const onChange = (e: MediaQueryListEvent) => setSystemPrefersDark(e.matches);
     mq.addEventListener?.("change", onChange);
-    return () => mq.removeEventListener?.("change", onChange);
+  
+
+  return () => mq.removeEventListener?.("change", onChange);
   }, []);
 
   const resolvedTheme: "dark" | "light" =
@@ -1163,6 +1258,39 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           );
           setMutedUserIds(remote.mutedUserIds);
         }
+        if (remote.muteSanctions && typeof remote.muteSanctions === "object" && !Array.isArray(remote.muteSanctions)) {
+          lastSyncedPerKeyRef.current.muteSanctions = JSON.stringify(remote.muteSanctions);
+          setMuteSanctions(remote.muteSanctions as Record<string, ModerationSanction>);
+        }
+        if (remote.banSanctions && typeof remote.banSanctions === "object" && !Array.isArray(remote.banSanctions)) {
+          lastSyncedPerKeyRef.current.banSanctions = JSON.stringify(remote.banSanctions);
+          setBanSanctions(remote.banSanctions as Record<string, ModerationSanction>);
+        }
+        if (Array.isArray(remote.bannedDeviceIds)) {
+          lastSyncedPerKeyRef.current.bannedDeviceIds = JSON.stringify(remote.bannedDeviceIds);
+          setBannedDeviceIds(remote.bannedDeviceIds);
+        }
+        if (remote.userDeviceIds && typeof remote.userDeviceIds === "object" && !Array.isArray(remote.userDeviceIds)) {
+          lastSyncedPerKeyRef.current.userDeviceIds = JSON.stringify(remote.userDeviceIds);
+          setUserDeviceIds(remote.userDeviceIds as Record<string, string[]>);
+        }
+        if (remote.xpByUser && typeof remote.xpByUser === "object" && !Array.isArray(remote.xpByUser)) {
+          lastSyncedPerKeyRef.current.xpByUser = JSON.stringify(remote.xpByUser);
+          setXpByUser((prev) => {
+            const merged = { ...prev };
+            for (const [uid, val] of Object.entries(remote.xpByUser as Record<string, number>)) {
+              if (typeof val === "number") merged[uid] = Math.max(merged[uid] || 0, val);
+            }
+            return merged;
+          });
+        }
+        if (Array.isArray(remote.communityRooms)) {
+          const cleanedRooms = (remote.communityRooms as CommunityRoom[]).filter(
+            (r) => r?.id && !deletedIdsRef.current.has(r.id)
+          );
+          lastSyncedPerKeyRef.current.communityRooms = JSON.stringify(cleanedRooms);
+          setCommunityRooms(cleanedRooms);
+        }
       } catch {
         // ignore network errors
       } finally {
@@ -1270,7 +1398,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
     }
 
-    return () => {
+  
+
+  return () => {
       active = false;
       clearTimeout(t1);
       clearTimeout(t2);
@@ -1349,7 +1479,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     window.addEventListener("satir_arasi_sse_room", onSseRoom);
     const roomPollMs = effectiveJoinedRoomConvId ? 8000 : 12000;
     const t = setInterval(pollRoom, roomPollMs);
-    return () => {
+  
+
+  return () => {
       clearInterval(t);
       window.removeEventListener("satir_arasi_sse_room", onSseRoom);
     };
@@ -1489,6 +1621,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         adminRequests,
         bannedUserIds,
         mutedUserIds,
+        muteSanctions,
+        banSanctions,
+        bannedDeviceIds,
+        userDeviceIds,
+        xpByUser,
+        communityRooms,
       };
       const deltaBody: Record<string, unknown> = {};
       let hasDataDelta = false;
@@ -1589,6 +1727,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     posts,
     playlists,
     conversations,
+    bannedUserIds,
+    mutedUserIds,
+    muteSanctions,
+    banSanctions,
+    bannedDeviceIds,
+    userDeviceIds,
+    xpByUser,
+    communityRooms,
   ]);
 
   const knownUserIds = new Set<string>([
@@ -2217,13 +2363,26 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     );
   };
 
+  const closeReportModal = () => setReportModalTarget(null);
+
   const submitReport = (
-    targetType: "POST" | "USER" | "COMMENT",
+    targetType: "POST" | "USER" | "COMMENT" | "ROOM",
     targetId: string,
     targetLabel: string,
-    reason: string
+    reason?: string
   ) => {
     if (!requireAuthAction()) return;
+    setReportModalTarget({
+      targetType,
+      targetId,
+      targetLabel,
+      defaultReason: reason,
+    });
+  };
+
+  const confirmSubmitReport = (category: string, customReason: string) => {
+    if (!reportModalTarget) return;
+    const { targetType, targetId, targetLabel } = reportModalTarget;
     const cooldownKey = `${currentUser.id}:${targetType}:${targetId}`;
     const alreadyOpen = reports.some(
       (r) =>
@@ -2233,6 +2392,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         r.targetId === targetId
     );
     if (alreadyOpen) {
+      setReportModalTarget(null);
       showToast("Bu içeriği veya hesabı zaten bildirdin (inceleniyor).");
       return;
     }
@@ -2256,6 +2416,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // ignore
     }
+    const combinedReason = [category, customReason.trim()]
+      .filter(Boolean)
+      .join(" — ");
     const newRep: ReportItem = {
       id: `rep_${Date.now()}`,
       targetType,
@@ -2263,11 +2426,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       targetLabel,
       reporterId: currentUser.id,
       reporterNickname: currentUser.nickname,
-      reason: reason.trim() || "Uygunsuz içerik",
+      category: category || undefined,
+      reason: combinedReason || "Uygunsuz içerik",
       status: "OPEN",
       createdAt: "Az önce",
+      createdAtMs: Date.now(),
     };
     setReports((prev) => [newRep, ...prev]);
+    setReportModalTarget(null);
     showToast("Bildirimin yetkililere iletildi.");
   };
 
@@ -2299,33 +2465,122 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     showToast("Yorum yetkili tarafından silindi.");
   };
 
-  const adminBanUser = (userId: string) => {
+  // Cihaz kimliğini kullanıcının hesabına bağla (cihaz banı için)
+  useEffect(() => {
+    if (!isRemoteLoaded || !deviceId || !currentUser.id || currentUser.id === "u_me") return;
+    setUserDeviceIds((prev) => {
+      const cur = prev[currentUser.id] || [];
+      if (cur.includes(deviceId)) return prev;
+      return { ...prev, [currentUser.id]: [...cur, deviceId].slice(-5) };
+    });
+  }, [isRemoteLoaded, deviceId, currentUser.id]);
+
+  const isUserMuted = (userId: string): boolean => {
+    const s = muteSanctions[userId];
+    if (s) {
+      return s.untilMs === null || s.untilMs > Date.now();
+    }
+    return mutedUserIds.includes(userId);
+  };
+
+  const isUserBanned = (userId: string): boolean => {
+    const s = banSanctions[userId];
+    if (s) {
+      return s.untilMs === null || s.untilMs > Date.now();
+    }
+    return bannedUserIds.includes(userId);
+  };
+
+  const isDeviceBanned = Boolean(deviceId && bannedDeviceIds.includes(deviceId));
+  const currentBanInfo: ModerationSanction | null = (() => {
+    if (currentUser.id && currentUser.id !== "u_me") {
+      const s = banSanctions[currentUser.id];
+      if (s && (s.untilMs === null || s.untilMs > Date.now())) return s;
+      if (bannedUserIds.includes(currentUser.id)) {
+        return { userId: currentUser.id, untilMs: null, reason: "Yetkili tarafından yasaklandı.", createdAtMs: 0 };
+      }
+    }
+    if (isDeviceBanned) {
+      return { userId: currentUser.id || "", untilMs: null, reason: "Bu cihaz site kuralları nedeniyle engellenmiştir.", deviceBan: true, createdAtMs: 0 };
+    }
+    return null;
+  })();
+
+  const adminBanUser = (
+    userId: string,
+    durationMs: number | null = null,
+    reason?: string,
+    banDevice = false
+  ) => {
     if (!isAdmin || !isAdminVerified) return;
     if (userId === currentUser.id) return;
-    setBannedUserIds((prev) =>
-      prev.includes(userId) ? prev : [...prev, userId]
-    );
-    showToast("Kullanıcı yasaklandı.");
+    const now = Date.now();
+    const untilMs = durationMs && durationMs > 0 ? now + durationMs : null;
+    setBannedUserIds((prev) => (prev.includes(userId) ? prev : [...prev, userId]));
+    setBanSanctions((prev) => ({
+      ...prev,
+      [userId]: {
+        userId,
+        untilMs,
+        reason: reason?.trim() || "Kurallara aykırı davranış",
+        deviceBan: banDevice,
+        createdAtMs: now,
+      },
+    }));
+    if (banDevice) {
+      const devs = userDeviceIds[userId] || [];
+      if (devs.length > 0) {
+        setBannedDeviceIds((prev) => Array.from(new Set([...prev, ...devs])));
+      }
+    }
+    showToast(banDevice ? "Kullanıcı ve cihazı yasaklandı." : "Kullanıcı yasaklandı.");
   };
 
   const adminUnbanUser = (userId: string) => {
     if (!isAdmin || !isAdminVerified) return;
     setBannedUserIds((prev) => prev.filter((id) => id !== userId));
+    setBanSanctions((prev) => {
+      const next = { ...prev };
+      delete next[userId];
+      return next;
+    });
+    const devs = userDeviceIds[userId] || [];
+    if (devs.length > 0) {
+      setBannedDeviceIds((prev) => prev.filter((d) => !devs.includes(d)));
+    }
     showToast("Kullanıcı yasağı kaldırıldı.");
   };
 
-  const adminMuteUser = (userId: string) => {
+  const adminMuteUser = (
+    userId: string,
+    durationMs: number | null = null,
+    reason?: string
+  ) => {
     if (!isAdmin || !isAdminVerified) return;
     if (userId === currentUser.id) return;
-    setMutedUserIds((prev) =>
-      prev.includes(userId) ? prev : [...prev, userId]
-    );
+    const now = Date.now();
+    const untilMs = durationMs && durationMs > 0 ? now + durationMs : null;
+    setMutedUserIds((prev) => (prev.includes(userId) ? prev : [...prev, userId]));
+    setMuteSanctions((prev) => ({
+      ...prev,
+      [userId]: {
+        userId,
+        untilMs,
+        reason: reason?.trim() || "Kurallara aykırı mesaj/paylaşım",
+        createdAtMs: now,
+      },
+    }));
     showToast("Kullanıcı susturuldu.");
   };
 
   const adminUnmuteUser = (userId: string) => {
     if (!isAdmin || !isAdminVerified) return;
     setMutedUserIds((prev) => prev.filter((id) => id !== userId));
+    setMuteSanctions((prev) => {
+      const next = { ...prev };
+      delete next[userId];
+      return next;
+    });
     showToast("Kullanıcı susturması kaldırıldı.");
   };
 
@@ -2375,6 +2630,136 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     showToast("Hesap ve tüm içerikleri kalıcı olarak silindi.");
   };
 
+  const getTodayKey = () => new Date().toISOString().slice(0, 10);
+  const getWeekKey = () => {
+    const d = new Date();
+    const first = new Date(d.getFullYear(), 0, 1);
+    const week = Math.ceil(((d.getTime() - first.getTime()) / 86400000 + first.getDay() + 1) / 7);
+    return `${d.getFullYear()}-W${week}`;
+  };
+
+  const [questProgress, setQuestProgress] = useState({
+    lastLoginDate: "",
+    dailyDate: "",
+    dailyPosts: 0,
+    dailyNotes: 0,
+    dailyMessages: 0,
+    weekKey: "",
+    weeklyPosts: 0,
+    weeklyNotes: 0,
+    weeklyRooms: 0,
+    claimedIds: [] as string[],
+  });
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !currentUser.id || currentUser.id === "u_me") return;
+    const today = getTodayKey();
+    const week = getWeekKey();
+    let loaded = {
+      lastLoginDate: "",
+      dailyDate: today,
+      dailyPosts: 0,
+      dailyNotes: 0,
+      dailyMessages: 0,
+      weekKey: week,
+      weeklyPosts: 0,
+      weeklyNotes: 0,
+      weeklyRooms: 0,
+      claimedIds: [] as string[],
+    };
+    try {
+      const raw = localStorage.getItem(`satir_arasi_quests_${currentUser.id}`);
+      if (raw) {
+        const p = JSON.parse(raw);
+        if (p && typeof p === "object") {
+          const sameDay = p.dailyDate === today;
+          const sameWeek = p.weekKey === week;
+          loaded = {
+            lastLoginDate: p.lastLoginDate || "",
+            dailyDate: today,
+            dailyPosts: sameDay ? p.dailyPosts || 0 : 0,
+            dailyNotes: sameDay ? p.dailyNotes || 0 : 0,
+            dailyMessages: sameDay ? p.dailyMessages || 0 : 0,
+            weekKey: week,
+            weeklyPosts: sameWeek ? p.weeklyPosts || 0 : 0,
+            weeklyNotes: sameWeek ? p.weeklyNotes || 0 : 0,
+            weeklyRooms: sameWeek ? p.weeklyRooms || 0 : 0,
+            claimedIds: Array.isArray(p.claimedIds)
+              ? p.claimedIds.filter((id: string) =>
+                  id.startsWith(`d_${today}_`) || id.startsWith(`w_${week}_`)
+                )
+              : [],
+          };
+        }
+      }
+    } catch {
+      // ignore
+    }
+    if (loaded.lastLoginDate !== today && isRemoteLoaded) {
+      loaded.lastLoginDate = today;
+      setXpByUser((prev) => ({
+        ...prev,
+        [currentUser.id]: (prev[currentUser.id] || 0) + 25,
+      }));
+      showToast("Günlük giriş ödülü: +25 XP kazandın!");
+    }
+    setQuestProgress(loaded);
+    try {
+      localStorage.setItem(`satir_arasi_quests_${currentUser.id}`, JSON.stringify(loaded));
+    } catch {
+      // ignore
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentUser.id, isRemoteLoaded]);
+
+  const updateQuestProgress = (updater: (prev: typeof questProgress) => typeof questProgress) => {
+    setQuestProgress((prev) => {
+      const today = getTodayKey();
+      const week = getWeekKey();
+      const base = {
+        ...prev,
+        dailyDate: today,
+        dailyPosts: prev.dailyDate === today ? prev.dailyPosts : 0,
+        dailyNotes: prev.dailyDate === today ? prev.dailyNotes : 0,
+        dailyMessages: prev.dailyDate === today ? prev.dailyMessages : 0,
+        weekKey: week,
+        weeklyPosts: prev.weekKey === week ? prev.weeklyPosts : 0,
+        weeklyNotes: prev.weekKey === week ? prev.weeklyNotes : 0,
+        weeklyRooms: prev.weekKey === week ? prev.weeklyRooms : 0,
+      };
+      const next = updater(base);
+      if (typeof window !== "undefined" && currentUser.id && currentUser.id !== "u_me") {
+        try {
+          localStorage.setItem(`satir_arasi_quests_${currentUser.id}`, JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+      }
+      return next;
+    });
+  };
+
+  const awardXp = (amount: number) => {
+    if (!currentUser.id || currentUser.id === "u_me" || amount <= 0) return;
+    setXpByUser((prev) => ({
+      ...prev,
+      [currentUser.id]: (prev[currentUser.id] || 0) + amount,
+    }));
+  };
+
+  const getUserXp = (userId: string) => xpByUser[userId] || 0;
+  const getUserLevel = (userId: string) => Math.floor((xpByUser[userId] || 0) / 100) + 1;
+
+  const claimQuestReward = (questId: string, xpAmount: number) => {
+    if (questProgress.claimedIds.includes(questId)) return;
+    updateQuestProgress((prev) => ({
+      ...prev,
+      claimedIds: [...prev.claimedIds, questId],
+    }));
+    awardXp(xpAmount);
+    showToast(`Görev tamamlandı: +${xpAmount} XP kazandın!`);
+  };
+
   const addPrivateNote = (note: Omit<PrivateNote, "id" | "createdAt">) => {
     const newNote: PrivateNote = {
       ...note,
@@ -2382,10 +2767,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       createdAt: "Az önce",
     };
     setPrivateNotes((prev) => [newNote, ...prev]);
+    awardXp(15);
+    updateQuestProgress((p) => ({
+      ...p,
+      dailyNotes: p.dailyNotes + 1,
+      weeklyNotes: p.weeklyNotes + 1,
+    }));
     showToast(
       note.section === "JOURNAL"
-        ? "Günlük kaydın şifreli kasana eklendi."
-        : "Düşüncen özel notlarına kaydedildi."
+        ? "Günlük kaydın eklendi (+15 XP)."
+        : "Düşüncen özel notlarına kaydedildi (+15 XP)."
     );
   };
 
@@ -2705,7 +3096,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     };
     ping();
     const t = setInterval(ping, 15_000);
-    return () => {
+  
+
+  return () => {
       active = false;
       clearInterval(t);
     };
@@ -2718,11 +3111,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     >
   ) => {
     if (!requireAuthAction()) return;
-    if (bannedUserIds.includes(currentUser.id)) {
+    if (isUserBanned(currentUser.id)) {
       showToast("Hesabın yetkili tarafından yasaklandığı için paylaşım yapamazsın.");
       return;
     }
-    if (mutedUserIds.includes(currentUser.id)) {
+    if (isUserMuted(currentUser.id)) {
       showToast("Hesabın yetkili tarafından susturulduğu için paylaşım yapamazsın.");
       return;
     }
@@ -2742,6 +3135,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       createdAtMs: nowMs,
     };
     setPosts((prev) => [newPost, ...prev]);
+    if (post.status === "PUBLISHED") {
+      awardXp(20);
+      updateQuestProgress((p) => ({
+        ...p,
+        dailyPosts: p.dailyPosts + 1,
+        weeklyPosts: p.weeklyPosts + 1,
+      }));
+    }
     showToast(
       post.status === "DRAFT"
         ? "Yazın taslak olarak kaydedildi."
@@ -4624,7 +5025,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
       const ek = e.key.toLowerCase();
       const ec = e.code.toLowerCase();
-      return (
+    
+
+  return (
         ek === mainKey ||
         ec === mainKey ||
         ec === `key${mainKey}` ||
@@ -4682,8 +5085,225 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+  
+
+  return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
+
+  const createCommunityRoom = (cfg: {
+    kind: "COMMUNITY" | "TEMP_ROOM";
+    name: string;
+    description?: string;
+    access: "PUBLIC" | "FRIENDS" | "PASSCODE";
+    passcode?: string;
+    maxMembers: 5 | 10 | 0;
+    mode: "TEXT" | "VOICE";
+  }): boolean => {
+    if (!requireAuthAction()) return false;
+    if (getUserLevel(currentUser.id) < 2 && !isAdmin) {
+      showToast("Oda veya topluluk açmak için en az Seviye 2 (100 XP) olmalısın.");
+      return false;
+    }
+    const cleanName = cfg.name.trim();
+    if (!cleanName) {
+      showToast("Oda/topluluk adı girmelisin.");
+      return false;
+    }
+    const now = Date.now();
+    const room: CommunityRoom = {
+      id: `${cfg.kind === "COMMUNITY" ? "comm" : "troom"}_${now}`,
+      kind: cfg.kind,
+      name: cleanName,
+      description: cfg.description?.trim() || undefined,
+      ownerId: currentUser.id,
+      ownerNickname: currentUser.nickname,
+      access: cfg.access,
+      passcode: cfg.access === "PASSCODE" ? cfg.passcode?.trim() || "1234" : undefined,
+      maxMembers: cfg.maxMembers,
+      mode: cfg.mode,
+      memberIds: [currentUser.id],
+      allowedSpeakers: [currentUser.id],
+      allowedScreenSharers: [currentUser.id],
+      speakRequests: [],
+      messages: [
+        {
+          id: `cm_${now}`,
+          senderId: currentUser.id,
+          senderNickname: currentUser.nickname,
+          type: "TEXT",
+          body: `${cleanName} ${cfg.kind === "COMMUNITY" ? "topluluk sunucusu" : "odası"} açıldı!`,
+          createdAt: "Az önce",
+          createdAtMs: now,
+        },
+      ],
+      createdAtMs: now,
+    };
+    setCommunityRooms((prev) => [room, ...prev]);
+    setActiveCommunityRoomId(room.id);
+    awardXp(25);
+    updateQuestProgress((p) => ({ ...p, weeklyRooms: p.weeklyRooms + 1 }));
+    showToast(`"${cleanName}" oluşturuldu (+25 XP)!`);
+    return true;
+  };
+
+  const joinCommunityRoom = (roomId: string, passcode?: string): boolean => {
+    if (!requireAuthAction()) return false;
+    const target = communityRooms.find((r) => r.id === roomId);
+    if (!target) return false;
+    if (target.memberIds.includes(currentUser.id)) {
+      setActiveCommunityRoomId(roomId);
+      return true;
+    }
+    if (target.access === "FRIENDS" && !effectiveFriendIds.includes(target.ownerId) && !isAdmin) {
+      showToast("Bu oda yalnızca oda sahibinin arkadaşlarına açık.");
+      return false;
+    }
+    if (target.access === "PASSCODE" && target.passcode && passcode?.trim() !== target.passcode && !isAdmin) {
+      showToast("Oda şifresi hatalı.");
+      return false;
+    }
+    if (target.maxMembers > 0 && target.memberIds.length >= target.maxMembers && !isAdmin) {
+      showToast(`Oda dolu (maksimum ${target.maxMembers} kişi).`);
+      return false;
+    }
+    setCommunityRooms((prev) =>
+      prev.map((r) =>
+        r.id === roomId
+          ? {
+              ...r,
+              memberIds: Array.from(new Set([...r.memberIds, currentUser.id])),
+              allowedSpeakers:
+                r.kind === "COMMUNITY"
+                  ? Array.from(new Set([...r.allowedSpeakers, currentUser.id]))
+                  : r.allowedSpeakers,
+            }
+          : r
+      )
+    );
+    setActiveCommunityRoomId(roomId);
+    return true;
+  };
+
+  const leaveCommunityRoom = (roomId: string) => {
+    setCommunityRooms((prev) =>
+      prev.map((r) =>
+        r.id === roomId
+          ? {
+              ...r,
+              memberIds: r.memberIds.filter((id) => id !== currentUser.id),
+              speakRequests: r.speakRequests.filter((q) => q.userId !== currentUser.id),
+            }
+          : r
+      )
+    );
+    if (activeCommunityRoomId === roomId) setActiveCommunityRoomId(null);
+  };
+
+  const sendCommunityMessage = (roomId: string, body: string) => {
+    if (!requireAuthAction()) return;
+    if (isUserBanned(currentUser.id)) {
+      showToast("Hesabın yasaklandığı için mesaj gönderemezsin.");
+      return;
+    }
+    if (isUserMuted(currentUser.id)) {
+      showToast("Hesabın susturulduğu için mesaj gönderemezsin.");
+      return;
+    }
+    const clean = body.trim();
+    if (!clean) return;
+    const now = Date.now();
+    const msg: ChatMessage = {
+      id: `cm_${now}_${Math.random().toString(36).slice(2, 6)}`,
+      senderId: currentUser.id,
+      senderNickname: currentUser.nickname,
+      type: "TEXT",
+      body: clean,
+      createdAt: "Az önce",
+      createdAtMs: now,
+    };
+    setCommunityRooms((prev) =>
+      prev.map((r) =>
+        r.id === roomId ? { ...r, messages: [...r.messages, msg] } : r
+      )
+    );
+    awardXp(2);
+    updateQuestProgress((p) => ({ ...p, dailyMessages: p.dailyMessages + 1 }));
+  };
+
+  const toggleCommunityRoomMode = (roomId: string) => {
+    setCommunityRooms((prev) =>
+      prev.map((r) => {
+        if (r.id !== roomId) return r;
+        if (r.ownerId !== currentUser.id && !isAdmin) return r;
+        const nextMode = r.mode === "VOICE" ? "TEXT" : "VOICE";
+        showToast(
+          nextMode === "VOICE"
+            ? "Oda Sesli + Yazılı sohbete geçirildi (kimse odadan düşmedi)."
+            : "Oda Sadece Yazılı sohbete geçirildi."
+        );
+        return { ...r, mode: nextMode };
+      })
+    );
+  };
+
+  const requestToSpeakInRoom = (roomId: string) => {
+    if (!requireAuthAction()) return;
+    setCommunityRooms((prev) =>
+      prev.map((r) => {
+        if (r.id !== roomId) return r;
+        if (r.allowedSpeakers.includes(currentUser.id)) return r;
+        if (r.speakRequests.some((q) => q.userId === currentUser.id)) return r;
+        return {
+          ...r,
+          speakRequests: [
+            ...r.speakRequests,
+            { userId: currentUser.id, nickname: currentUser.nickname },
+          ],
+        };
+      })
+    );
+    showToast("Oda sahibine konuşma izni isteği gönderildi!");
+  };
+
+  const grantRoomSpeaker = (roomId: string, userId: string, allow: boolean) => {
+    setCommunityRooms((prev) =>
+      prev.map((r) => {
+        if (r.id !== roomId) return r;
+        if (r.ownerId !== currentUser.id && !isAdmin) return r;
+        return {
+          ...r,
+          allowedSpeakers: allow
+            ? Array.from(new Set([...r.allowedSpeakers, userId]))
+            : r.allowedSpeakers.filter((id) => id !== userId),
+          speakRequests: r.speakRequests.filter((q) => q.userId !== userId),
+        };
+      })
+    );
+    showToast(allow ? "Konuşma izni verildi." : "Konuşma izni kaldırıldı.");
+  };
+
+  const grantRoomScreenShare = (roomId: string, userId: string, allow: boolean) => {
+    setCommunityRooms((prev) =>
+      prev.map((r) => {
+        if (r.id !== roomId) return r;
+        if (r.ownerId !== currentUser.id && !isAdmin) return r;
+        return {
+          ...r,
+          allowedScreenSharers: allow
+            ? Array.from(new Set([...r.allowedScreenSharers, userId]))
+            : r.allowedScreenSharers.filter((id) => id !== userId),
+        };
+      })
+    );
+    showToast(allow ? "Ekran paylaşımı izni verildi." : "Ekran paylaşımı izni kaldırıldı.");
+  };
+
+  const deleteCommunityRoom = (roomId: string) => {
+    markDeletedId(roomId);
+    setCommunityRooms((prev) => prev.filter((r) => r.id !== roomId));
+    if (activeCommunityRoomId === roomId) setActiveCommunityRoomId(null);
+    showToast("Oda kapatıldı.");
+  };
 
   return (
     <AppContext.Provider
@@ -4731,17 +5351,44 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         createSupportTicket,
         adminResetJournalLock,
         reports,
+        reportModalTarget,
+        closeReportModal,
         submitReport,
+        confirmSubmitReport,
         resolveReport,
         adminDeletePost,
         adminDeleteComment,
         bannedUserIds,
         mutedUserIds,
+        muteSanctions,
+        banSanctions,
+        bannedDeviceIds,
+        isUserMuted,
+        isUserBanned,
+        currentBanInfo,
+        isDeviceBanned,
         adminBanUser,
         adminUnbanUser,
         adminMuteUser,
         adminUnmuteUser,
         adminDeleteUser,
+        xpByUser,
+        getUserXp,
+        getUserLevel,
+        questProgress,
+        claimQuestReward,
+        communityRooms,
+        activeCommunityRoomId,
+        setActiveCommunityRoomId,
+        createCommunityRoom,
+        joinCommunityRoom,
+        leaveCommunityRoom,
+        sendCommunityMessage,
+        toggleCommunityRoomMode,
+        requestToSpeakInRoom,
+        grantRoomSpeaker,
+        grantRoomScreenShare,
+        deleteCommunityRoom,
         themeMode,
         resolvedTheme,
         setThemeMode,

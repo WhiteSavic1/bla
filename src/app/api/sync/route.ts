@@ -200,6 +200,44 @@ export async function POST(req: Request) {
           return;
         }
 
+        if (key === "communityRooms" && Array.isArray(incoming)) {
+          const existing =
+            (await kvGetJson<AnyItem[]>(`shared:${key}`)) ?? [];
+          const map = new Map<string, AnyItem>();
+          for (const r of existing) {
+            if (r?.id && !deletedSet.has(r.id)) map.set(r.id, r);
+          }
+          for (const r of incoming as AnyItem[]) {
+            if (!r?.id || deletedSet.has(r.id)) continue;
+            const prev = map.get(r.id);
+            if (!prev) {
+              map.set(r.id, r);
+            } else {
+              const pMsgs = Array.isArray(prev.messages) ? (prev.messages as AnyItem[]) : [];
+              const iMsgs = Array.isArray(r.messages) ? (r.messages as AnyItem[]) : [];
+              const mergedMsgs = mergeById(pMsgs, iMsgs).filter(
+                (m) => !m?.id || !deletedSet.has(m.id)
+              );
+              map.set(r.id, { ...prev, ...r, messages: mergedMsgs });
+            }
+          }
+          await kvSetJson(`shared:${key}`, Array.from(map.values()));
+          return;
+        }
+
+        if (key === "xpByUser" && incoming && typeof incoming === "object" && !Array.isArray(incoming)) {
+          const existing =
+            (await kvGetJson<Record<string, number>>(`shared:${key}`)) ?? {};
+          const merged: Record<string, number> = { ...existing };
+          for (const [uid, val] of Object.entries(incoming as Record<string, number>)) {
+            if (typeof val === "number") {
+              merged[uid] = Math.max(merged[uid] || 0, val);
+            }
+          }
+          await kvSetJson(`shared:${key}`, merged);
+          return;
+        }
+
         if (
           (key === "registeredProfiles" ||
             key === "playlists" ||

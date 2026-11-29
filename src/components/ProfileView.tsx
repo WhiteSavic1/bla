@@ -34,6 +34,8 @@ export function ProfileView() {
     posts,
     playlists,
     activeProfileAudio,
+    getUserLevel,
+    getUserXp,
     toggleMuteProfileAudio,
     replayProfileAudio,
     playGlobalTrack,
@@ -267,12 +269,15 @@ export function ProfileView() {
                 {blockedUserIds.includes(user.id) ? "Engeli Kaldır" : "Engelle"}
               </span>
             </button>
-            {musicCompatPct !== null && (
+              {musicCompatPct !== null && (
               <span className="flex items-center gap-1 rounded-xl border border-emerald-500/30 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-300">
                 <Music className="h-3.5 w-3.5" />
                 <span>Müzik Uyumu: %{musicCompatPct}</span>
               </span>
             )}
+            <span className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-xs font-semibold text-amber-300">
+              Lv.{getUserLevel(user.id)} · {getUserXp(user.id)} XP
+            </span>
           </div>
         )}
       </div>

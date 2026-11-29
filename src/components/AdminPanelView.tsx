@@ -55,6 +55,30 @@ export function AdminPanelView() {
     showToast,
   } = useApp();
 
+  const [sanctionModal, setSanctionModal] = useState<{
+    mode: "MUTE" | "BAN";
+    userId: string;
+    reportId?: string;
+    label?: string;
+  } | null>(null);
+  const [sanctionDurationMs, setSanctionDurationMs] = useState<number | null>(
+    24 * 60 * 60 * 1000
+  );
+  const [sanctionReason, setSanctionReason] = useState("");
+  const [sanctionDeviceBan, setSanctionDeviceBan] = useState(false);
+
+  const sortedReports = React.useMemo(() => {
+    const getTs = (r: (typeof reports)[number]) => {
+      if (typeof r.createdAtMs === "number" && r.createdAtMs > 0) return r.createdAtMs;
+      const num = Number(String(r.id || "").replace(/\D+/g, ""));
+      return Number.isFinite(num) ? num : 0;
+    };
+    return [...reports].sort((a, b) => {
+      if (a.status !== b.status) return a.status === "OPEN" ? -1 : 1;
+      return getTs(b) - getTs(a);
+    });
+  }, [reports]);
+
   const [pwdInput, setPwdInput] = useState("");
   const [pwdError, setPwdError] = useState(false);
 
@@ -403,13 +427,13 @@ export function AdminPanelView() {
           </h2>
         </div>
 
-        {reports.length === 0 ? (
+        {sortedReports.length === 0 ? (
           <p className="text-xs text-gray-400">
             Şu anda bildirilen bir paylaşım veya hesap yok.
           </p>
         ) : (
           <div className="space-y-2.5 max-h-80 overflow-y-auto pr-1">
-            {reports.map((r) => (
+            {sortedReports.map((r) => (
               <div
                 key={r.id}
                 className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#0F1115] p-3.5 text-xs"
@@ -417,7 +441,11 @@ export function AdminPanelView() {
                 <div>
                   <div className="flex items-center gap-2">
                     <span className="rounded bg-rose-500/20 px-2 py-0.5 text-[10px] font-semibold text-rose-300">
-                      {r.targetType === "POST" ? "Paylaşım" : "Hesap"}
+                      {r.targetType === "POST"
+                        ? "Paylaşım"
+                        : r.targetType === "ROOM"
+                        ? "Oda / Sohbet"
+                        : "Hesap"}
                     </span>
                     <span className="font-semibold text-white">
                       {r.targetLabel}
@@ -457,33 +485,33 @@ export function AdminPanelView() {
                           Profil
                         </button>
                         <button
-                          onClick={() =>
-                            requestConfirm({
-                              title: "Kullanıcıyı Sustur",
-                              message: "Bildirilen bu kullanıcıyı susturmak istediğine emin misin?",
-                              confirmLabel: "Sustur",
-                              onConfirm: () => {
-                                adminMuteUser(r.targetId);
-                                resolveReport(r.id);
-                              },
-                            })
-                          }
+                          onClick={() => {
+                            setSanctionDurationMs(24 * 60 * 60 * 1000);
+                            setSanctionReason(r.reason);
+                            setSanctionDeviceBan(false);
+                            setSanctionModal({
+                              mode: "MUTE",
+                              userId: r.targetId,
+                              reportId: r.id,
+                              label: r.targetLabel,
+                            });
+                          }}
                           className="rounded-xl bg-amber-500/20 px-2.5 py-1.5 text-xs font-medium text-amber-200 hover:bg-amber-500/30"
                         >
                           Sustur
                         </button>
                         <button
-                          onClick={() =>
-                            requestConfirm({
-                              title: "Kullanıcıyı Yasakla",
-                              message: "Bildirilen bu kullanıcıyı yasaklamak istediğine emin misin?",
-                              confirmLabel: "Yasakla",
-                              onConfirm: () => {
-                                adminBanUser(r.targetId);
-                                resolveReport(r.id);
-                              },
-                            })
-                          }
+                          onClick={() => {
+                            setSanctionDurationMs(24 * 60 * 60 * 1000);
+                            setSanctionReason(r.reason);
+                            setSanctionDeviceBan(false);
+                            setSanctionModal({
+                              mode: "BAN",
+                              userId: r.targetId,
+                              reportId: r.id,
+                              label: r.targetLabel,
+                            });
+                          }}
                           className="rounded-xl bg-rose-500/20 px-2.5 py-1.5 text-xs font-medium text-rose-200 hover:bg-rose-500/30"
                         >
                           Yasakla
@@ -767,15 +795,20 @@ export function AdminPanelView() {
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={() =>
-                        requestConfirm({
-                          title: isMuted ? "Susturmayı Kaldır" : "Kullanıcıyı Sustur",
-                          message: `${u.nickname} (@${u.username}) için bu işlemi onaylıyor musun?`,
-                          confirmLabel: isMuted ? "Kaldır" : "Sustur",
-                          onConfirm: () =>
-                            isMuted ? adminUnmuteUser(u.id) : adminMuteUser(u.id),
-                        })
-                      }
+                      onClick={() => {
+                        if (isMuted) {
+                          adminUnmuteUser(u.id);
+                        } else {
+                          setSanctionDurationMs(24 * 60 * 60 * 1000);
+                          setSanctionReason("");
+                          setSanctionDeviceBan(false);
+                          setSanctionModal({
+                            mode: "MUTE",
+                            userId: u.id,
+                            label: `${u.nickname} (@${u.username})`,
+                          });
+                        }
+                      }}
                       className={`flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition ${
                         isMuted
                           ? "bg-amber-500/20 text-amber-200 hover:bg-amber-500/30"
@@ -787,15 +820,20 @@ export function AdminPanelView() {
                     </button>
                     <button
                       type="button"
-                      onClick={() =>
-                        requestConfirm({
-                          title: isBanned ? "Yasağı Kaldır" : "Kullanıcıyı Yasakla",
-                          message: `${u.nickname} (@${u.username}) için bu işlemi onaylıyor musun?`,
-                          confirmLabel: isBanned ? "Kaldır" : "Yasakla",
-                          onConfirm: () =>
-                            isBanned ? adminUnbanUser(u.id) : adminBanUser(u.id),
-                        })
-                      }
+                      onClick={() => {
+                        if (isBanned) {
+                          adminUnbanUser(u.id);
+                        } else {
+                          setSanctionDurationMs(24 * 60 * 60 * 1000);
+                          setSanctionReason("");
+                          setSanctionDeviceBan(false);
+                          setSanctionModal({
+                            mode: "BAN",
+                            userId: u.id,
+                            label: `${u.nickname} (@${u.username})`,
+                          });
+                        }
+                      }}
                       className={`flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition ${
                         isBanned
                           ? "bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30"
@@ -910,6 +948,111 @@ export function AdminPanelView() {
           })}
         </div>
       </div>
+      {/* Süreli Susturma / Yasaklama Modalı */}
+      {sanctionModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-2xl border border-white/15 bg-[#151821] p-5 space-y-4 shadow-2xl">
+            <h3 className="text-sm font-semibold text-white">
+              {sanctionModal.mode === "MUTE"
+                ? "Kullanıcıyı Süreli Sustur"
+                : "Kullanıcıyı Yasakla"}
+              {sanctionModal.label ? ` — ${sanctionModal.label}` : ""}
+            </h3>
+
+            <div className="space-y-1.5">
+              <div className="text-xs text-gray-300">Süre Seçin</div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                {(sanctionModal.mode === "MUTE"
+                  ? [
+                      { label: "1 Gün", ms: 24 * 60 * 60 * 1000 },
+                      { label: "3 Gün", ms: 3 * 24 * 60 * 60 * 1000 },
+                      { label: "1 Hafta", ms: 7 * 24 * 60 * 60 * 1000 },
+                      { label: "Süresiz", ms: null },
+                    ]
+                  : [
+                      { label: "1 Gün", ms: 24 * 60 * 60 * 1000 },
+                      { label: "7 Gün", ms: 7 * 24 * 60 * 60 * 1000 },
+                      { label: "1 Ay", ms: 30 * 24 * 60 * 60 * 1000 },
+                      { label: "Süresiz", ms: null },
+                    ]
+                ).map((opt) => (
+                  <button
+                    key={opt.label}
+                    type="button"
+                    onClick={() => setSanctionDurationMs(opt.ms)}
+                    className={`rounded-xl border px-3 py-2 text-xs font-medium transition ${
+                      sanctionDurationMs === opt.ms
+                        ? "border-rose-400 bg-rose-500/20 text-rose-100"
+                        : "border-white/10 bg-[#0F1115] text-gray-300 hover:bg-white/5"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="text-xs text-gray-300">Sebep (isteğe bağlı)</div>
+              <input
+                type="text"
+                value={sanctionReason}
+                onChange={(e) => setSanctionReason(e.target.value)}
+                placeholder="Örn: Argo / küfür veya topluluk kuralı ihlali..."
+                className="w-full rounded-xl border border-white/10 bg-[#0F1115] px-3 py-2 text-xs text-white focus:outline-none"
+              />
+            </div>
+
+            {sanctionModal.mode === "BAN" && (
+              <label className="flex items-center gap-2 rounded-xl border border-rose-500/25 bg-rose-500/10 px-3 py-2 text-xs text-rose-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={sanctionDeviceBan}
+                  onChange={(e) => setSanctionDeviceBan(e.target.checked)}
+                  className="h-4 w-4 accent-rose-500"
+                />
+                <span>Bu cihazı da engelle (Cihaz Banı)</span>
+              </label>
+            )}
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setSanctionModal(null)}
+                className="rounded-xl border border-white/10 px-4 py-2 text-xs text-gray-300 hover:bg-white/5"
+              >
+                Vazgeç
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (sanctionModal.mode === "MUTE") {
+                    adminMuteUser(
+                      sanctionModal.userId,
+                      sanctionDurationMs,
+                      sanctionReason
+                    );
+                  } else {
+                    adminBanUser(
+                      sanctionModal.userId,
+                      sanctionDurationMs,
+                      sanctionReason,
+                      sanctionDeviceBan
+                    );
+                  }
+                  if (sanctionModal.reportId) {
+                    resolveReport(sanctionModal.reportId);
+                  }
+                  setSanctionModal(null);
+                }}
+                className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-500"
+              >
+                {sanctionModal.mode === "MUTE" ? "Susturmayı Uygula" : "Yasağı Uygula"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -226,15 +226,43 @@ export interface SupportTicket {
 
 export interface ReportItem {
   id: string;
-  targetType: "POST" | "USER" | "COMMENT";
+  targetType: "POST" | "USER" | "COMMENT" | "ROOM";
   targetId: string;
   targetLabel: string;
   reporterId: string;
   reporterNickname: string;
+  category?: string;
   reason: string;
   status: "OPEN" | "RESOLVED";
   createdAt: string;
   createdAtMs?: number;
+}
+
+export interface ModerationSanction {
+  userId: string;
+  untilMs: number | null; // null = süresiz
+  reason?: string;
+  deviceBan?: boolean;
+  createdAtMs: number;
+}
+
+export interface CommunityRoom {
+  id: string;
+  kind: "COMMUNITY" | "TEMP_ROOM";
+  name: string;
+  description?: string;
+  ownerId: string;
+  ownerNickname: string;
+  access: "PUBLIC" | "FRIENDS" | "PASSCODE";
+  passcode?: string;
+  maxMembers: 5 | 10 | 0; // 0 = sınırsız
+  mode: "TEXT" | "VOICE";
+  memberIds: string[];
+  allowedSpeakers: string[];
+  allowedScreenSharers: string[];
+  speakRequests: { userId: string; nickname: string }[];
+  messages: ChatMessage[];
+  createdAtMs: number;
 }
 
 export interface FriendRequest {
@@ -276,6 +304,8 @@ export type ActiveSection =
   | "FRIENDS"
   | "PLAYLISTS"
   | "CHAT"
+  | "COMMUNITIES"
+  | "QUESTS"
   | "PROFILE"
   | "JOURNAL"
   | "THOUGHTS"

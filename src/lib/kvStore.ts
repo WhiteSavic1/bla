@@ -20,6 +20,12 @@ export const SHARED_KEYS = [
   "adminRequests",
   "bannedUserIds",
   "mutedUserIds",
+  "muteSanctions",
+  "banSanctions",
+  "bannedDeviceIds",
+  "userDeviceIds",
+  "xpByUser",
+  "communityRooms",
 ] as const;
 
 export function isRedisConfigured(): boolean {

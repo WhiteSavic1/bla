@@ -25,6 +25,8 @@ import {
   Sun,
   Moon,
   Monitor,
+  Users,
+  Trophy,
 } from "lucide-react";
 import { useApp } from "@/context/AppContext";
 import { ActiveSection } from "@/types/persona";
@@ -98,6 +100,16 @@ export function HamburgerDrawer() {
           label: "Sohbet & Dinleme Odası",
           icon: <MessageCircle className="h-4 w-4 text-sky-400" />,
           badge: pendingCount > 0 ? pendingCount : undefined,
+        },
+        {
+          id: "COMMUNITIES",
+          label: "Topluluklar & Odalar",
+          icon: <Users className="h-4 w-4 text-emerald-400" />,
+        },
+        {
+          id: "QUESTS",
+          label: "Görevler & Seviye",
+          icon: <Trophy className="h-4 w-4 text-amber-400" />,
         },
         {
           id: "PLAYLISTS",

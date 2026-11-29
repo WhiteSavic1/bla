@@ -1,0 +1,723 @@
+"use client";
+
+import React, { useState } from "react";
+import {
+  Flag,
+  Globe,
+  Hand,
+  Lock,
+  LogOut,
+  MessageSquare,
+  Mic,
+  MicOff,
+  Monitor,
+  Phone,
+  Plus,
+  Send,
+  ShieldBan,
+  Trash2,
+  Users,
+  Volume2,
+  X,
+} from "lucide-react";
+import { useApp } from "@/context/AppContext";
+import { CommunityRoom } from "@/types/persona";
+
+export function CommunitiesView() {
+  const {
+    currentUser,
+    users,
+    isAdmin,
+    getUserLevel,
+    getUserXp,
+    communityRooms,
+    activeCommunityRoomId,
+    setActiveCommunityRoomId,
+    createCommunityRoom,
+    joinCommunityRoom,
+    leaveCommunityRoom,
+    sendCommunityMessage,
+    toggleCommunityRoomMode,
+    requestToSpeakInRoom,
+    grantRoomSpeaker,
+    grantRoomScreenShare,
+    deleteCommunityRoom,
+    submitReport,
+    toggleBlockUser,
+    blockedUserIds,
+    startVoiceCall,
+    openProfile,
+  } = useApp();
+
+  const [filterKind, setFilterKind] = useState<"ALL" | "COMMUNITY" | "TEMP_ROOM">("ALL");
+  const [showCreate, setShowCreate] = useState(false);
+  const [kind, setKind] = useState<"COMMUNITY" | "TEMP_ROOM">("TEMP_ROOM");
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  const [access, setAccess] = useState<"PUBLIC" | "FRIENDS" | "PASSCODE">("PUBLIC");
+  const [passcode, setPasscode] = useState("");
+  const [maxMembers, setMaxMembers] = useState<5 | 10 | 0>(5);
+  const [mode, setMode] = useState<"TEXT" | "VOICE">("TEXT");
+  const [msgText, setMsgText] = useState("");
+  const [passcodePromptRoom, setPasscodePromptRoom] = useState<CommunityRoom | null>(null);
+  const [passcodeInput, setPasscodeInput] = useState("");
+
+  const userLevel = getUserLevel(currentUser.id);
+  const userXp = getUserXp(currentUser.id);
+  const canCreate = userLevel >= 2 || isAdmin;
+
+  const activeRoom = communityRooms.find((r) => r.id === activeCommunityRoomId) || null;
+  const visibleRooms = communityRooms.filter(
+    (r) => filterKind === "ALL" || r.kind === filterKind
+  );
+
+  const handleCreate = (e: React.FormEvent) => {
+    e.preventDefault();
+    const ok = createCommunityRoom({
+      kind,
+      name,
+      description,
+      access,
+      passcode,
+      maxMembers,
+      mode,
+    });
+    if (ok) {
+      setName("");
+      setDescription("");
+      setPasscode("");
+      setShowCreate(false);
+    }
+  };
+
+  const handleSend = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeRoom || !msgText.trim()) return;
+    sendCommunityMessage(activeRoom.id, msgText);
+    setMsgText("");
+  };
+
+  return (
+    <div className="mx-auto max-w-6xl px-4 pt-18 pb-28 space-y-5">
+      {/* Üst Başlık */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/10 bg-[#151821]/90 p-4">
+        <div>
+          <h1 className="text-lg font-bold text-white">
+            Topluluk Sunucuları &amp; Açık Odalar
+          </h1>
+          <p className="text-xs text-gray-400">
+            Yeni insanlarla tanışmak için herkese açık veya sınırlı odalara katıl ya da kendi topluluğunu kur.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-xs font-semibold text-amber-300">
+            Lv.{userLevel} · {userXp} XP
+          </span>
+          <button
+            type="button"
+            onClick={() => setShowCreate((v) => !v)}
+            className="flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-black hover:bg-emerald-400 transition"
+          >
+            <Plus className="h-4 w-4" />
+            <span>Oda / Topluluk Aç</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Oluşturma Formu */}
+      {showCreate && (
+        <form
+          onSubmit={handleCreate}
+          className="rounded-2xl border border-emerald-500/30 bg-[#151821] p-5 space-y-4"
+        >
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-white">
+              Yeni Oda veya Topluluk Sunucusu
+            </h2>
+            <button
+              type="button"
+              onClick={() => setShowCreate(false)}
+              className="text-gray-400 hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          {!canCreate && (
+            <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
+              Oda veya topluluk açmak için en az <strong>Seviye 2 (100 XP)</strong> olmalısın. Şu an Seviye {userLevel} ({userXp} XP) durumundasın. Görevler bölümünden XP kazanabilirsin!
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-medium text-gray-300">Tür</label>
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setKind("TEMP_ROOM")}
+                  className={`rounded-xl border px-3 py-2 text-xs font-medium transition ${
+                    kind === "TEMP_ROOM"
+                      ? "border-emerald-400 bg-emerald-500/20 text-emerald-200"
+                      : "border-white/10 bg-[#0F1115] text-gray-300"
+                  }`}
+                >
+                  Geçici / Açık Oda
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setKind("COMMUNITY")}
+                  className={`rounded-xl border px-3 py-2 text-xs font-medium transition ${
+                    kind === "COMMUNITY"
+                      ? "border-indigo-400 bg-indigo-500/20 text-indigo-200"
+                      : "border-white/10 bg-[#0F1115] text-gray-300"
+                  }`}
+                >
+                  Topluluk Sunucusu
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-medium text-gray-300">
+                Kaç kişi katılabilir?
+              </label>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    { val: 5, label: "1-5 Kişi" },
+                    { val: 10, label: "1-10 Kişi" },
+                    { val: 0, label: "Sınırsız" },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.val}
+                    type="button"
+                    onClick={() => setMaxMembers(opt.val)}
+                    className={`rounded-xl border px-2.5 py-2 text-xs font-medium transition ${
+                      maxMembers === opt.val
+                        ? "border-emerald-400 bg-emerald-500/20 text-emerald-200"
+                        : "border-white/10 bg-[#0F1115] text-gray-300"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-medium text-gray-300">
+                İletişim Türü (Sonradan değiştirilebilir)
+              </label>
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setMode("TEXT")}
+                  className={`flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition ${
+                    mode === "TEXT"
+                      ? "border-sky-400 bg-sky-500/20 text-sky-200"
+                      : "border-white/10 bg-[#0F1115] text-gray-300"
+                  }`}
+                >
+                  <MessageSquare className="h-3.5 w-3.5" />
+                  <span>Sadece Genel Chat</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMode("VOICE")}
+                  className={`flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition ${
+                    mode === "VOICE"
+                      ? "border-emerald-400 bg-emerald-500/20 text-emerald-200"
+                      : "border-white/10 bg-[#0F1115] text-gray-300"
+                  }`}
+                >
+                  <Volume2 className="h-3.5 w-3.5" />
+                  <span>Sesli + Chat</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-medium text-gray-300">
+                Kimler Katılabilir?
+              </label>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    { id: "PUBLIC", label: "Herkes" },
+                    { id: "FRIENDS", label: "Arkadaşlar" },
+                    { id: "PASSCODE", label: "Şifreli" },
+                  ] as const
+                ).map((a) => (
+                  <button
+                    key={a.id}
+                    type="button"
+                    onClick={() => setAccess(a.id)}
+                    className={`rounded-xl border px-2.5 py-2 text-xs font-medium transition ${
+                      access === a.id
+                        ? "border-indigo-400 bg-indigo-500/20 text-indigo-200"
+                        : "border-white/10 bg-[#0F1115] text-gray-300"
+                    }`}
+                  >
+                    {a.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <input
+              type="text"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Oda / Topluluk adı..."
+              className="rounded-xl border border-white/10 bg-[#0F1115] px-3.5 py-2 text-xs text-white focus:border-emerald-500 focus:outline-none"
+              required
+            />
+            {access === "PASSCODE" ? (
+              <input
+                type="text"
+                value={passcode}
+                onChange={(e) => setPasscode(e.target.value)}
+                placeholder="Oda giriş şifresi (örn: 1234)"
+                className="rounded-xl border border-white/10 bg-[#0F1115] px-3.5 py-2 text-xs text-white focus:border-indigo-500 focus:outline-none"
+              />
+            ) : (
+              <input
+                type="text"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="Kısa açıklama (isteğe bağlı)..."
+                className="rounded-xl border border-white/10 bg-[#0F1115] px-3.5 py-2 text-xs text-white focus:border-emerald-500 focus:outline-none"
+              />
+            )}
+          </div>
+
+          <div className="flex justify-end">
+            <button
+              type="submit"
+              disabled={!canCreate}
+              className="rounded-xl bg-emerald-500 px-5 py-2 text-xs font-semibold text-black hover:bg-emerald-400 disabled:opacity-40 transition"
+            >
+              Oluştur (+25 XP)
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* Filtre Sekmeleri */}
+      <div className="flex items-center gap-2">
+        {(
+          [
+            { id: "ALL", label: "Tümü" },
+            { id: "TEMP_ROOM", label: "Açık / Geçici Odalar" },
+            { id: "COMMUNITY", label: "Topluluk Sunucuları" },
+          ] as const
+        ).map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => setFilterKind(t.id)}
+            className={`rounded-xl px-3.5 py-1.5 text-xs font-medium transition ${
+              filterKind === t.id
+                ? "bg-indigo-600 text-white"
+                : "border border-white/10 bg-[#151821] text-gray-300 hover:bg-white/5"
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {/* Ana Alan: Oda Listesi + Aktif Oda */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div className="lg:col-span-5 space-y-2.5">
+          {visibleRooms.length === 0 ? (
+            <div className="rounded-2xl border border-white/10 bg-[#151821]/80 p-6 text-center text-xs text-gray-400">
+              Henüz açık bir oda veya topluluk yok. İlk odayı sen açabilirsin!
+            </div>
+          ) : (
+            visibleRooms.map((room) => {
+              const isJoined = room.memberIds.includes(currentUser.id);
+              const isSelected = activeRoom?.id === room.id;
+              return (
+                <div
+                  key={room.id}
+                  className={`rounded-2xl border p-3.5 space-y-2 transition ${
+                    isSelected
+                      ? "border-emerald-500/50 bg-emerald-950/20"
+                      : "border-white/10 bg-[#151821]/90 hover:border-white/20"
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span
+                          className={`rounded px-1.5 py-0.5 text-[9px] font-semibold ${
+                            room.kind === "COMMUNITY"
+                              ? "bg-indigo-500/20 text-indigo-300"
+                              : "bg-emerald-500/20 text-emerald-300"
+                          }`}
+                        >
+                          {room.kind === "COMMUNITY" ? "TOPLULUK" : "GEÇİCİ ODA"}
+                        </span>
+                        <span className="rounded bg-white/10 px-1.5 py-0.5 text-[9px] text-gray-300">
+                          {room.mode === "VOICE" ? "Sesli + Chat" : "Genel Chat"}
+                        </span>
+                        {room.access === "PASSCODE" && (
+                          <Lock className="h-3 w-3 text-amber-300" />
+                        )}
+                        {room.access === "PUBLIC" && (
+                          <Globe className="h-3 w-3 text-emerald-300" />
+                        )}
+                      </div>
+                      <div className="mt-1 truncate text-sm font-semibold text-white">
+                        {room.name}
+                      </div>
+                      {room.description && (
+                        <div className="truncate text-[11px] text-gray-400">
+                          {room.description}
+                        </div>
+                      )}
+                    </div>
+                    <span className="shrink-0 flex items-center gap-1 rounded-lg bg-white/5 px-2 py-1 text-[11px] text-gray-300">
+                      <Users className="h-3 w-3" />
+                      <span>
+                        {room.memberIds.length}
+                        {room.maxMembers > 0 ? `/${room.maxMembers}` : ""}
+                      </span>
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    <span className="text-[10px] text-gray-500">
+                      Kurucu: {room.ownerNickname}
+                    </span>
+                    {isJoined ? (
+                      <button
+                        type="button"
+                        onClick={() => setActiveCommunityRoomId(room.id)}
+                        className="rounded-lg bg-emerald-500/20 px-3 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/30"
+                      >
+                        Odaya Gir
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (room.access === "PASSCODE" && !isAdmin) {
+                            setPasscodePromptRoom(room);
+                            setPasscodeInput("");
+                          } else {
+                            joinCommunityRoom(room.id);
+                          }
+                        }}
+                        className="rounded-lg bg-indigo-600 px-3 py-1 text-[11px] font-semibold text-white hover:bg-indigo-500"
+                      >
+                        Katıl
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {/* Sağ: Aktif Oda Sohbeti & Sesli İzin Yönetimi */}
+        <div className="lg:col-span-7">
+          {!activeRoom ? (
+            <div className="flex h-96 items-center justify-center rounded-2xl border border-white/10 bg-[#151821]/70 p-6 text-center text-xs text-gray-400">
+              Sohbet etmek veya sesli odaya katılmak için soldan bir oda seçin.
+            </div>
+          ) : (
+            <div className="flex h-[560px] flex-col rounded-2xl border border-white/10 bg-[#151821]/95 overflow-hidden">
+              {/* Oda Üst Çubuk */}
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-4 py-3">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-sm font-bold text-white">{activeRoom.name}</h2>
+                    <span className="rounded bg-white/10 px-2 py-0.5 text-[10px] text-gray-300">
+                      {activeRoom.mode === "VOICE" ? "Sesli + Chat" : "Sadece Chat"}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-gray-400">
+                    {activeRoom.memberIds.length} kişi odada
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(activeRoom.ownerId === currentUser.id || isAdmin) && (
+                    <button
+                      type="button"
+                      onClick={() => toggleCommunityRoomMode(activeRoom.id)}
+                      className="rounded-lg border border-indigo-500/30 bg-indigo-500/15 px-2.5 py-1.5 text-[11px] font-medium text-indigo-200 hover:bg-indigo-500/25"
+                    >
+                      {activeRoom.mode === "VOICE"
+                        ? "Yazılıya Çevir"
+                        : "Sesliye Çevir"}
+                    </button>
+                  )}
+
+                  {activeRoom.mode === "VOICE" && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        startVoiceCall(
+                          activeRoom.id,
+                          activeRoom.name,
+                          activeRoom.memberIds.filter((id) => id !== currentUser.id)
+                        )
+                      }
+                      className="flex items-center gap-1 rounded-lg bg-emerald-500 px-2.5 py-1.5 text-[11px] font-semibold text-black hover:bg-emerald-400"
+                    >
+                      <Phone className="h-3.5 w-3.5" />
+                      <span>Sese Bağlan</span>
+                    </button>
+                  )}
+
+                  {activeRoom.ownerId === currentUser.id || isAdmin ? (
+                    <button
+                      type="button"
+                      onClick={() => deleteCommunityRoom(activeRoom.id)}
+                      className="flex items-center gap-1 rounded-lg bg-rose-500/20 px-2.5 py-1.5 text-[11px] text-rose-300 hover:bg-rose-500/30"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>Kapat</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => leaveCommunityRoom(activeRoom.id)}
+                      className="flex items-center gap-1 rounded-lg bg-white/10 px-2.5 py-1.5 text-[11px] text-gray-300 hover:bg-rose-500/20 hover:text-rose-200"
+                    >
+                      <LogOut className="h-3.5 w-3.5" />
+                      <span>Ayrıl</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Geçici Odada Sesli İzin / Sahne Kontrolleri */}
+              {activeRoom.mode === "VOICE" && activeRoom.kind === "TEMP_ROOM" && (
+                <div className="border-b border-emerald-500/20 bg-emerald-950/20 px-4 py-2.5 space-y-2">
+                  {activeRoom.ownerId !== currentUser.id &&
+                    !activeRoom.allowedSpeakers.includes(currentUser.id) && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="text-amber-200">
+                          Konuşma iznin yok (otomatik susturulmuş durumdasın).
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => requestToSpeakInRoom(activeRoom.id)}
+                          className="flex items-center gap-1 rounded-lg bg-amber-500 px-2.5 py-1 text-[11px] font-semibold text-black hover:bg-amber-400"
+                        >
+                          <Hand className="h-3.5 w-3.5" />
+                          <span>Konuşma İzni İste</span>
+                        </button>
+                      </div>
+                    )}
+
+                  {activeRoom.ownerId === currentUser.id && (
+                    <div className="space-y-1.5">
+                      {activeRoom.speakRequests.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[11px] font-semibold text-amber-300">
+                            İzin İstekleri:
+                          </span>
+                          {activeRoom.speakRequests.map((req) => (
+                            <span
+                              key={req.userId}
+                              className="inline-flex items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/15 px-2 py-0.5 text-[11px] text-amber-100"
+                            >
+                              <span>{req.nickname}</span>
+                              <button
+                                type="button"
+                                onClick={() => grantRoomSpeaker(activeRoom.id, req.userId, true)}
+                                className="rounded bg-emerald-500 px-1.5 py-0.5 text-[10px] font-semibold text-black"
+                              >
+                                Onayla
+                              </button>
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[10px] text-gray-400">Katılımcı İzinleri:</span>
+                        {activeRoom.memberIds
+                          .filter((id) => id !== activeRoom.ownerId)
+                          .map((mid) => {
+                            const mu = users.find((u) => u.id === mid);
+                            const canSpeak = activeRoom.allowedSpeakers.includes(mid);
+                            const canShare = activeRoom.allowedScreenSharers.includes(mid);
+                            return (
+                              <div
+                                key={mid}
+                                className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#0F1115] px-2 py-1 text-[10px] text-gray-200"
+                              >
+                                <span>{mu?.nickname || "Üye"}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => grantRoomSpeaker(activeRoom.id, mid, !canSpeak)}
+                                  title={canSpeak ? "Konuşma İznini Al" : "Konuşma İzni Ver"}
+                                  className={`rounded p-1 ${
+                                    canSpeak
+                                      ? "bg-emerald-500/20 text-emerald-300"
+                                      : "bg-white/5 text-gray-500"
+                                  }`}
+                                >
+                                  {canSpeak ? (
+                                    <Mic className="h-3 w-3" />
+                                  ) : (
+                                    <MicOff className="h-3 w-3" />
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => grantRoomScreenShare(activeRoom.id, mid, !canShare)}
+                                  title={canShare ? "Ekran İzni Açık" : "Ekran İzni Ver"}
+                                  className={`rounded p-1 ${
+                                    canShare
+                                      ? "bg-indigo-500/25 text-indigo-300"
+                                      : "bg-white/5 text-gray-500"
+                                  }`}
+                                >
+                                  <Monitor className="h-3 w-3" />
+                                </button>
+                              </div>
+                            );
+                          })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Mesajlar */}
+              <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
+                {activeRoom.messages
+                  .filter((m) => !blockedUserIds.includes(m.senderId))
+                  .map((m) => {
+                    const isMe = m.senderId === currentUser.id;
+                    const sender = users.find((u) => u.id === m.senderId);
+                    return (
+                      <div
+                        key={m.id}
+                        className={`flex flex-col ${isMe ? "items-end" : "items-start"}`}
+                      >
+                        <div className="flex items-center gap-1.5 text-[10px] text-gray-400 mb-0.5">
+                          <button
+                            type="button"
+                            onClick={() => openProfile(m.senderId)}
+                            className="font-semibold hover:text-white"
+                          >
+                            {sender?.nickname || m.senderNickname || "Kullanıcı"}
+                          </button>
+                          <span>· {m.createdAt}</span>
+                          {!isMe && (
+                            <>
+                              <button
+                                type="button"
+                                title="Kullanıcıyı / Mesajı Bildir"
+                                onClick={() =>
+                                  submitReport(
+                                    "ROOM",
+                                    m.senderId,
+                                    `${sender?.nickname || m.senderNickname || "Kullanıcı"} (${activeRoom.name}: "${m.body.slice(0, 40)}")`
+                                  )
+                                }
+                                className="text-gray-500 hover:text-rose-400"
+                              >
+                                <Flag className="h-3 w-3" />
+                              </button>
+                              <button
+                                type="button"
+                                title="Kullanıcıyı Engelle"
+                                onClick={() => toggleBlockUser(m.senderId)}
+                                className="text-gray-500 hover:text-amber-300"
+                              >
+                                <ShieldBan className="h-3 w-3" />
+                              </button>
+                            </>
+                          )}
+                        </div>
+                        <div
+                          className={`max-w-[80%] rounded-2xl px-3.5 py-2 text-xs ${
+                            isMe
+                              ? "bg-indigo-600 text-white"
+                              : "bg-white/10 text-gray-100"
+                          }`}
+                        >
+                          {m.body}
+                        </div>
+                      </div>
+                    );
+                  })}
+              </div>
+
+              {/* Mesaj Gönderme */}
+              <form
+                onSubmit={handleSend}
+                className="flex items-center gap-2 border-t border-white/10 p-3"
+              >
+                <input
+                  type="text"
+                  value={msgText}
+                  onChange={(e) => setMsgText(e.target.value)}
+                  placeholder="Odaya mesaj yaz..."
+                  className="flex-1 rounded-xl border border-white/10 bg-[#0F1115] px-3.5 py-2 text-xs text-white focus:border-indigo-500 focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  className="rounded-xl bg-indigo-600 p-2 text-white hover:bg-indigo-500"
+                >
+                  <Send className="h-4 w-4" />
+                </button>
+              </form>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Şifreli Oda Giriş Modalı */}
+      {passcodePromptRoom && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-xs rounded-2xl border border-white/15 bg-[#151821] p-5 space-y-3">
+            <h3 className="text-sm font-semibold text-white">
+              {passcodePromptRoom.name} — Oda Şifresi
+            </h3>
+            <input
+              type="text"
+              value={passcodeInput}
+              onChange={(e) => setPasscodeInput(e.target.value)}
+              placeholder="Şifreyi gir..."
+              className="w-full rounded-xl border border-white/10 bg-[#0F1115] px-3 py-2 text-xs text-white focus:outline-none"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPasscodePromptRoom(null)}
+                className="rounded-lg px-3 py-1.5 text-xs text-gray-300 hover:bg-white/5"
+              >
+                İptal
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const ok = joinCommunityRoom(passcodePromptRoom.id, passcodeInput);
+                  if (ok) setPasscodePromptRoom(null);
+                }}
+                className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500"
+              >
+                Gir
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

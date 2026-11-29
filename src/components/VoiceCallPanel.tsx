@@ -126,6 +126,7 @@ export function VoiceCallPanel() {
     globalTrack,
     audioInputDeviceId,
     audioOutputDeviceId,
+    communityRooms,
   } = useApp();
   const callApi = `${apiBaseUrl}/api/call`;
 
@@ -1554,7 +1555,30 @@ export function VoiceCallPanel() {
     });
   };
 
+  const activeTempRoom = communityRooms.find(
+    (r) => r.id === convId && r.kind === "TEMP_ROOM"
+  );
+  const canSpeakInRoom =
+    !activeTempRoom || activeTempRoom.allowedSpeakers.includes(currentUser.id);
+  const canShareScreenInRoom =
+    !activeTempRoom ||
+    activeTempRoom.allowedScreenSharers.includes(currentUser.id);
+
+  useEffect(() => {
+    if (!isInCall || canSpeakInRoom) return;
+    if (!isMuted) {
+      setIsMuted(true);
+    }
+    localStreamRef.current?.getAudioTracks().forEach((t) => {
+      t.enabled = false;
+    });
+  }, [isInCall, canSpeakInRoom, isMuted]);
+
   const toggleMute = () => {
+    if (isMuted && !canSpeakInRoom) {
+      showToast("Bu geçici odada konuşmak için oda sahibinden izin almalısın.");
+      return;
+    }
     const next = !isMuted;
     setIsMuted(next);
     (next ? callSfx.mute : callSfx.unmute)();

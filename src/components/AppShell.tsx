@@ -1,16 +1,19 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { ArrowUp, Search, X } from "lucide-react";
+import { ArrowUp, Ban, Search, X } from "lucide-react";
 import { useApp } from "@/context/AppContext";
 import { MOOD_TAGS } from "@/lib/constants";
 import { HamburgerDrawer } from "./HamburgerDrawer";
 import { NicknameGateModal } from "./NicknameGateModal";
 import { CreatePostModal } from "./CreatePostModal";
+import { ReportModal } from "./ReportModal";
 import { PostCard } from "./PostCard";
 import { ProfileView } from "./ProfileView";
 import { PrivateNotesView } from "./PrivateNotesView";
 import { ChatAndRoomView } from "./ChatAndRoomView";
+import { CommunitiesView } from "./CommunitiesView";
+import { QuestsView } from "./QuestsView";
 import { SettingsView } from "./SettingsView";
 import { DiscoverView } from "./DiscoverView";
 import { GlobalMiniPlayer } from "./GlobalMiniPlayer";
@@ -34,6 +37,8 @@ export function AppShell() {
     toastMessage,
     searchQuery,
     setSearchQuery,
+    currentBanInfo,
+    isAdmin,
   } = useApp();
 
   const [feedScope, setFeedScope] = useState<"GENEL" | "FRIENDS">("GENEL");
@@ -347,6 +352,8 @@ export function AppShell() {
         {activeSection === "FRIENDS" && <DiscoverView mode="FRIENDS" />}
         {activeSection === "PLAYLISTS" && <PlaylistsView />}
         {activeSection === "CHAT" && <ChatAndRoomView />}
+        {activeSection === "COMMUNITIES" && <CommunitiesView />}
+        {activeSection === "QUESTS" && <QuestsView />}
         {activeSection === "PROFILE" && <ProfileView />}
         {activeSection === "JOURNAL" && (
           <PrivateNotesView section="JOURNAL" />
@@ -373,8 +380,32 @@ export function AppShell() {
       {/* Modallar, Mini Oynatıcı & Bildirim Toast */}
       <NicknameGateModal />
       <CreatePostModal />
+      <ReportModal />
       <GlobalMiniPlayer />
       <ListeningRoomAudioHost />
+
+      {currentBanInfo && !isAdmin && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-[#090B10]/98 p-6 backdrop-blur-xl">
+          <div className="w-full max-w-md rounded-2xl border border-rose-500/40 bg-[#151821] p-6 text-center space-y-4 shadow-2xl">
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-rose-500/20 text-rose-400">
+              <Ban className="h-7 w-7" />
+            </div>
+            <h2 className="text-lg font-bold text-white">
+              {currentBanInfo.deviceBan
+                ? "Bu Cihaz ve Hesap Yasaklandı"
+                : "Hesabınız Yasaklandı"}
+            </h2>
+            <p className="text-xs text-gray-300 leading-relaxed">
+              Sebep: <strong>{currentBanInfo.reason || "Kurallara aykırı davranış"}</strong>
+            </p>
+            <div className="rounded-xl border border-white/10 bg-[#0F1115] px-4 py-2.5 text-xs text-rose-300">
+              {currentBanInfo.untilMs
+                ? `Yasak Bitiş Tarihi: ${new Date(currentBanInfo.untilMs).toLocaleString("tr-TR")}`
+                : "Süre: Kalıcı / Süresiz Yasak"}
+            </div>
+          </div>
+        </div>
+      )}
 
       {toastMessage && (
         <div className="fixed bottom-20 left-1/2 z-50 -translate-x-1/2 rounded-xl border border-indigo-500/40 bg-[#151821]/95 px-4 py-2.5 text-xs font-medium text-white shadow-2xl backdrop-blur-md">
