@@ -54,6 +54,40 @@ export async function POST(req: Request) {
   try {
     const body = await req.json();
     const serverNow = Date.now();
+    if (
+      body &&
+      (body.action === "join" || body.action === "leave") &&
+      body.userId
+    ) {
+      const convId = body.convId || body.listeningRoom?.roomConvId;
+      const key = convId ? `room:${convId}` : "shared:listeningRoom";
+      const existing = (await kvGetJson(key)) as Record<string, unknown> | null;
+      const base = existing || body.listeningRoom || {};
+      const prevParticipants = Array.isArray(base.participantIds)
+        ? (base.participantIds as string[])
+        : [];
+      const nextParticipants =
+        body.action === "join"
+          ? Array.from(new Set([...prevParticipants, String(body.userId)]))
+          : prevParticipants.filter((id) => id !== String(body.userId));
+      const updated = {
+        ...base,
+        isOpen: true,
+        conversationId: convId || base.conversationId,
+        participantIds: nextParticipants,
+      };
+      await kvSetJson(key, updated);
+      emitRealtimeEvent({
+        type: "room",
+        convId: String(convId || ""),
+        ts: serverNow,
+      });
+      return NextResponse.json({
+        ok: true,
+        serverNow,
+        listeningRoom: updated,
+      });
+    }
     if (body && body.listeningRoom && typeof body.listeningRoom === "object") {
       const convId = body.convId || body.listeningRoom.roomConvId;
       const key = convId ? `room:${convId}` : "shared:listeningRoom";

@@ -3938,20 +3938,60 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     });
   };
 
+  const syncRoomMembership = (
+    targetConvId: string,
+    action: "join" | "leave"
+  ) => {
+    const apiUrl = activeApiUrl || fallbackApiUrl || "";
+    const curRoom = getRoomForConv(targetConvId);
+    const nextParticipants =
+      action === "join"
+        ? Array.from(new Set([...(curRoom.participantIds || []), currentUser.id]))
+        : (curRoom.participantIds || []).filter((id) => id !== currentUser.id);
+    const optimistic: ListeningRoomState = {
+      ...curRoom,
+      isOpen: true,
+      conversationId: targetConvId,
+      participantIds: nextParticipants,
+    };
+    setRoomsByConv((prevMap) => ({
+      ...prevMap,
+      [targetConvId]: optimistic,
+    }));
+    lastRoomMutationAtByConvRef.current[targetConvId] = Date.now();
+    fetch(`${apiUrl}/api/room`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        convId: targetConvId,
+        action,
+        userId: currentUser.id,
+        listeningRoom: optimistic,
+      }),
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (typeof data?.serverNow === "number") {
+          const offset = data.serverNow - Date.now();
+          roomClockOffsetRef.current = offset;
+          setRoomClockOffsetMs(offset);
+        }
+        if (data?.listeningRoom) {
+          lastRoomJsonByConvRef.current[targetConvId] = JSON.stringify(
+            data.listeningRoom
+          );
+          setRoomsByConv((prevMap) => ({
+            ...prevMap,
+            [targetConvId]: data.listeningRoom,
+          }));
+        }
+      })
+      .catch(() => {});
+  };
+
   const openListeningRoom = (convId: string) => {
     setJoinedRoomConvId(convId);
-    updateRoomAndSync(
-      (prev) => ({
-        ...prev,
-        isOpen: true,
-        conversationId: convId,
-        participantIds: Array.from(
-          new Set([...(prev.participantIds || []), currentUser.id])
-        ),
-      }),
-      false,
-      convId
-    );
+    syncRoomMembership(convId, "join");
   };
 
   const closeListeningRoom = () => {
@@ -3959,47 +3999,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     audioEngine.stop();
     setJoinedRoomConvId(null);
     if (!target) return;
-    updateRoomAndSync(
-      (prev) => ({
-        ...prev,
-        isOpen: true,
-        participantIds: (prev.participantIds || []).filter(
-          (id) => id !== currentUser.id
-        ),
-      }),
-      false,
-      target
-    );
+    syncRoomMembership(target, "leave");
   };
 
   const joinListeningRoom = (convId?: string) => {
     const target = resolveTargetRoomConvId(convId);
     if (joinedRoomConvId && joinedRoomConvId !== target) {
-      const prevJoined = joinedRoomConvId;
-      updateRoomAndSync(
-        (prev) => ({
-          ...prev,
-          participantIds: (prev.participantIds || []).filter(
-            (id) => id !== currentUser.id
-          ),
-        }),
-        false,
-        prevJoined
-      );
+      syncRoomMembership(joinedRoomConvId, "leave");
     }
     setJoinedRoomConvId(target);
-    updateRoomAndSync(
-      (prev) => ({
-        ...prev,
-        isOpen: true,
-        conversationId: target,
-        participantIds: Array.from(
-          new Set([...(prev.participantIds || []), currentUser.id])
-        ),
-      }),
-      false,
-      target
-    );
+    syncRoomMembership(target, "join");
     showToast("Dinleme odasına katıldın!");
   };
 
@@ -4008,17 +4017,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     audioEngine.stop();
     setJoinedRoomConvId(null);
     if (target) {
-      updateRoomAndSync(
-        (prev) => ({
-          ...prev,
-          isOpen: true,
-          participantIds: (prev.participantIds || []).filter(
-            (id) => id !== currentUser.id
-          ),
-        }),
-        false,
-        target
-      );
+      syncRoomMembership(target, "leave");
     }
     showToast("Dinleme odasından ayrıldın.");
   };

@@ -63,13 +63,18 @@ export function ListeningRoomAudioHost() {
   } | null>(null);
   const [dismissedCallId, setDismissedCallId] = useState<string | null>(null);
   const convIdsKey = conversations
-    .filter(
-      (c) =>
-        c.isGroup ||
+    .filter((c) => {
+      if (c.isGroup) {
+        return Array.isArray(c.memberIds)
+          ? c.memberIds.includes(currentUser.id)
+          : false;
+      }
+      return (
         c.initiatorId === currentUser.id ||
         c.peerId === currentUser.id ||
         (c.memberIds || []).includes(currentUser.id)
-    )
+      );
+    })
     .map((c) => c.id)
     .join(",");
 
@@ -217,11 +222,10 @@ export function ListeningRoomAudioHost() {
       setUsePreviewFallback(false);
       setResolvedPreviewUrl(null);
       setFetchedAltIds([]);
-      setRoomDurationSec(listeningRoom.currentTrack?.previewUrl ? 30 : 0);
+      setRoomDurationSec(0);
     }
   }, [
     listeningRoom.currentTrack?.id,
-    listeningRoom.currentTrack?.previewUrl,
     setRoomDurationSec,
   ]);
 
@@ -486,6 +490,7 @@ export function ListeningRoomAudioHost() {
     }
     if (lastLoadedRoomYtIdRef.current === ytId) return;
     lastLoadedRoomYtIdRef.current = ytId;
+    setRoomDurationSec(0);
     const win = roomYoutubeRef.current?.contentWindow;
     if (!win) return;
     const target = computeSyncedSec();
@@ -616,8 +621,18 @@ export function ListeningRoomAudioHost() {
 
   const effectivePreviewUrl =
     trk.previewUrl || resolvedPreviewUrl || undefined;
+  const needsYtResolve = Boolean(
+    trk &&
+      !extractYouTubeId(trk.url) &&
+      !(Array.isArray(trk.altYoutubeIds) && trk.altYoutubeIds.length > 0) &&
+      fetchedAltIds.length === 0 &&
+      !usePreviewFallback
+  );
   const shouldPlayPreviewAudio =
-    Boolean(effectivePreviewUrl) && !ytResolving && (!ytId || usePreviewFallback);
+    Boolean(effectivePreviewUrl) &&
+    !ytResolving &&
+    !needsYtResolve &&
+    (!ytId || usePreviewFallback);
 
   return (
     <>

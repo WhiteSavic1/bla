@@ -2511,6 +2511,7 @@ export function VoiceCallPanel() {
             ref={remoteVideoRef}
             autoPlay
             playsInline
+            muted
             className={
               isFullscreen
                 ? "w-screen h-[100dvh] object-contain sm:object-fill"
