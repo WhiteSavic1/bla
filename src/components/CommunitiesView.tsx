@@ -38,6 +38,8 @@ export function CommunitiesView() {
     leaveCommunityRoom,
     sendCommunityMessage,
     toggleCommunityRoomMode,
+    updateCommunityWritePermission,
+    toggleCommunityModerator,
     requestToSpeakInRoom,
     grantRoomSpeaker,
     grantRoomScreenShare,
@@ -58,13 +60,16 @@ export function CommunitiesView() {
   const [passcode, setPasscode] = useState("");
   const [maxMembers, setMaxMembers] = useState<5 | 10 | 0>(5);
   const [mode, setMode] = useState<"TEXT" | "VOICE">("TEXT");
+  const [writePermission, setWritePermission] = useState<"ALL" | "ADMIN_ONLY">("ALL");
+  const [showRoomSettings, setShowRoomSettings] = useState(false);
   const [msgText, setMsgText] = useState("");
   const [passcodePromptRoom, setPasscodePromptRoom] = useState<CommunityRoom | null>(null);
   const [passcodeInput, setPasscodeInput] = useState("");
 
   const userLevel = getUserLevel(currentUser.id);
   const userXp = getUserXp(currentUser.id);
-  const canCreate = userLevel >= 2 || isAdmin;
+  const requiredLevel = kind === "COMMUNITY" ? 5 : 2;
+  const canCreate = userLevel >= requiredLevel || isAdmin;
 
   const activeRoom = communityRooms.find((r) => r.id === activeCommunityRoomId) || null;
   const visibleRooms = communityRooms.filter(
@@ -81,6 +86,7 @@ export function CommunitiesView() {
       passcode,
       maxMembers,
       mode,
+      writePermission: kind === "COMMUNITY" ? writePermission : "ALL",
     });
     if (ok) {
       setName("");
@@ -145,7 +151,10 @@ export function CommunitiesView() {
 
           {!canCreate && (
             <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
-              Oda veya topluluk açmak için en az <strong>Seviye 2 (100 XP)</strong> olmalısın. Şu an Seviye {userLevel} ({userXp} XP) durumundasın. Görevler bölümünden XP kazanabilirsin!
+              {kind === "COMMUNITY"
+                ? "Topluluk sunucusu kurmak için en az "
+                : "Geçici oda açmak için en az "}
+              <strong>Seviye {requiredLevel}</strong> olmalısın. Şu an Seviye {userLevel} ({userXp} XP) durumundasın. Görevler bölümünden XP kazanabilirsin!
             </div>
           )}
 
@@ -269,6 +278,38 @@ export function CommunitiesView() {
             </div>
           </div>
 
+          {kind === "COMMUNITY" && (
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-medium text-gray-300">
+                Kimler Mesaj Atabilir? (Sonradan topluluk ayarlarından değiştirilebilir)
+              </label>
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setWritePermission("ALL")}
+                  className={`rounded-xl border px-3 py-2 text-xs font-medium transition ${
+                    writePermission === "ALL"
+                      ? "border-emerald-400 bg-emerald-500/20 text-emerald-200"
+                      : "border-white/10 bg-[#0F1115] text-gray-300"
+                  }`}
+                >
+                  Herkes Mesaj Yazabilir
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setWritePermission("ADMIN_ONLY")}
+                  className={`rounded-xl border px-3 py-2 text-xs font-medium transition ${
+                    writePermission === "ADMIN_ONLY"
+                      ? "border-amber-400 bg-amber-500/20 text-amber-200"
+                      : "border-white/10 bg-[#0F1115] text-gray-300"
+                  }`}
+                >
+                  Sadece Kurucu &amp; Yöneticiler
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <input
               type="text"
@@ -303,7 +344,7 @@ export function CommunitiesView() {
               disabled={!canCreate}
               className="rounded-xl bg-emerald-500 px-5 py-2 text-xs font-semibold text-black hover:bg-emerald-400 disabled:opacity-40 transition"
             >
-              Oluştur (+25 XP)
+              {kind === "COMMUNITY" ? "Topluluk Kur" : "Oda Oluştur (+25 XP)"}
             </button>
           </div>
         </form>
@@ -450,6 +491,18 @@ export function CommunitiesView() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
+                  {(activeRoom.ownerId === currentUser.id ||
+                    (activeRoom.moderatorIds || []).includes(currentUser.id) ||
+                    isAdmin) &&
+                    activeRoom.kind === "COMMUNITY" && (
+                      <button
+                        type="button"
+                        onClick={() => setShowRoomSettings((v) => !v)}
+                        className="rounded-lg border border-amber-500/30 bg-amber-500/15 px-2.5 py-1.5 text-[11px] font-medium text-amber-200 hover:bg-amber-500/25"
+                      >
+                        Topluluk Ayarları
+                      </button>
+                    )}
                   {(activeRoom.ownerId === currentUser.id || isAdmin) && (
                     <button
                       type="button"
@@ -500,6 +553,79 @@ export function CommunitiesView() {
                   )}
                 </div>
               </div>
+
+              {/* Topluluk Ayarları (Mesaj İzni & Moderatör Atama) */}
+              {activeRoom.kind === "COMMUNITY" &&
+                showRoomSettings &&
+                (activeRoom.ownerId === currentUser.id ||
+                  (activeRoom.moderatorIds || []).includes(currentUser.id) ||
+                  isAdmin) && (
+                  <div className="border-b border-amber-500/25 bg-amber-950/20 px-4 py-3 space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-amber-200">
+                        Topluluk Ayarları
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setShowRoomSettings(false)}
+                        className="text-gray-400 hover:text-white"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className="text-[11px] text-gray-300">Mesaj İzni:</span>
+                      <button
+                        type="button"
+                        onClick={() => updateCommunityWritePermission(activeRoom.id, "ALL")}
+                        className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
+                          activeRoom.writePermission !== "ADMIN_ONLY"
+                            ? "bg-emerald-500 text-black"
+                            : "bg-white/10 text-gray-300"
+                        }`}
+                      >
+                        Herkes Yazabilir
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => updateCommunityWritePermission(activeRoom.id, "ADMIN_ONLY")}
+                        className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
+                          activeRoom.writePermission === "ADMIN_ONLY"
+                            ? "bg-amber-500 text-black"
+                            : "bg-white/10 text-gray-300"
+                        }`}
+                      >
+                        Sadece Kurucu &amp; Yöneticiler
+                      </button>
+                    </div>
+                    {(activeRoom.ownerId === currentUser.id || isAdmin) &&
+                      activeRoom.memberIds.filter((id) => id !== activeRoom.ownerId).length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[11px] text-gray-300">Yöneticiler:</span>
+                          {activeRoom.memberIds
+                            .filter((id) => id !== activeRoom.ownerId)
+                            .map((mid) => {
+                              const mu = users.find((u) => u.id === mid);
+                              const isMod = (activeRoom.moderatorIds || []).includes(mid);
+                              return (
+                                <button
+                                  key={`mod_${mid}`}
+                                  type="button"
+                                  onClick={() => toggleCommunityModerator(activeRoom.id, mid)}
+                                  className={`rounded-lg border px-2 py-0.5 text-[11px] transition ${
+                                    isMod
+                                      ? "border-amber-400 bg-amber-500/20 text-amber-200"
+                                      : "border-white/10 bg-white/5 text-gray-300 hover:bg-white/10"
+                                  }`}
+                                >
+                                  {mu?.nickname || "Üye"} {isMod ? "★ Yönetici" : "(Yönetici Yap)"}
+                                </button>
+                              );
+                            })}
+                        </div>
+                      )}
+                  </div>
+                )}
 
               {/* Geçici Odada Sesli İzin / Sahne Kontrolleri */}
               {activeRoom.mode === "VOICE" && activeRoom.kind === "TEMP_ROOM" && (
@@ -659,24 +785,33 @@ export function CommunitiesView() {
               </div>
 
               {/* Mesaj Gönderme */}
-              <form
-                onSubmit={handleSend}
-                className="flex items-center gap-2 border-t border-white/10 p-3"
-              >
-                <input
-                  type="text"
-                  value={msgText}
-                  onChange={(e) => setMsgText(e.target.value)}
-                  placeholder="Odaya mesaj yaz..."
-                  className="flex-1 rounded-xl border border-white/10 bg-[#0F1115] px-3.5 py-2 text-xs text-white focus:border-indigo-500 focus:outline-none"
-                />
-                <button
-                  type="submit"
-                  className="rounded-xl bg-indigo-600 p-2 text-white hover:bg-indigo-500"
+              {activeRoom.writePermission === "ADMIN_ONLY" &&
+              activeRoom.ownerId !== currentUser.id &&
+              !(activeRoom.moderatorIds || []).includes(currentUser.id) &&
+              !isAdmin ? (
+                <div className="border-t border-white/10 px-4 py-3 text-center text-xs text-amber-300/80">
+                  Bu toplulukta yalnızca kurucu ve yöneticiler mesaj yazabilir.
+                </div>
+              ) : (
+                <form
+                  onSubmit={handleSend}
+                  className="flex items-center gap-2 border-t border-white/10 p-3"
                 >
-                  <Send className="h-4 w-4" />
-                </button>
-              </form>
+                  <input
+                    type="text"
+                    value={msgText}
+                    onChange={(e) => setMsgText(e.target.value)}
+                    placeholder="Odaya mesaj yaz..."
+                    className="flex-1 rounded-xl border border-white/10 bg-[#0F1115] px-3.5 py-2 text-xs text-white focus:border-indigo-500 focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    className="rounded-xl bg-indigo-600 p-2 text-white hover:bg-indigo-500"
+                  >
+                    <Send className="h-4 w-4" />
+                  </button>
+                </form>
+              )}
             </div>
           )}
         </div>

@@ -16,7 +16,11 @@ export function QuestsView() {
 
   const xp = getUserXp(currentUser.id);
   const level = getUserLevel(currentUser.id);
-  const levelProgress = xp % 100;
+  const prevThreshold = 100 * (Math.pow(2, level - 1) - 1);
+  const nextThreshold = 100 * (Math.pow(2, level) - 1);
+  const levelSpan = Math.max(100, nextThreshold - prevThreshold);
+  const currentInLevel = Math.max(0, xp - prevThreshold);
+  const levelProgress = Math.min(100, Math.round((currentInLevel / levelSpan) * 100));
   const today = questProgress.dailyDate;
   const week = questProgress.weekKey;
 
@@ -156,7 +160,7 @@ export function QuestsView() {
               </p>
             </div>
           </div>
-          <div className="rounded-xl border border-white/10 bg-[#0F1115] px-3.5 py-2 text-xs">
+          <div className="rounded-xl border border-white/10 bg-[#0F1115] px-3.5 py-2 text-xs space-y-0.5">
             <div className="text-[10px] text-gray-400">Oda &amp; Topluluk Yetkisi</div>
             <div
               className={`font-semibold ${
@@ -164,15 +168,24 @@ export function QuestsView() {
               }`}
             >
               {level >= 2 || isAdmin
-                ? "Açık (Seviye 2+)"
-                : `Kilitli — Seviye 2 için ${Math.max(0, 100 - xp)} XP kaldı`}
+                ? "Geçici Oda: Açık (Sv.2+)"
+                : `Geçici Oda: Kilitli (Sv.2 — ${Math.max(0, 100 - xp)} XP kaldı)`}
+            </div>
+            <div
+              className={`text-[11px] font-medium ${
+                level >= 5 || isAdmin ? "text-emerald-300" : "text-indigo-300"
+              }`}
+            >
+              {level >= 5 || isAdmin
+                ? "Topluluk Sunucusu: Açık (Sv.5+)"
+                : `Topluluk Sunucusu: Sv.5 gerekir (${Math.max(0, 1500 - xp)} XP kaldı)`}
             </div>
           </div>
         </div>
         <div className="space-y-1">
           <div className="flex justify-between text-[11px] text-gray-400">
             <span>Seviye {level} İlerlemesi</span>
-            <span>{levelProgress} / 100 XP</span>
+            <span>{currentInLevel} / {levelSpan} XP</span>
           </div>
           <div className="h-2 w-full overflow-hidden rounded-full bg-white/10">
             <div

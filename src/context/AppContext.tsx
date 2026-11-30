@@ -196,11 +196,14 @@ interface AppContextValue {
     passcode?: string;
     maxMembers: 5 | 10 | 0;
     mode: "TEXT" | "VOICE";
+    writePermission?: "ALL" | "ADMIN_ONLY";
   }) => boolean;
   joinCommunityRoom: (roomId: string, passcode?: string) => boolean;
   leaveCommunityRoom: (roomId: string) => void;
   sendCommunityMessage: (roomId: string, body: string) => void;
   toggleCommunityRoomMode: (roomId: string) => void;
+  updateCommunityWritePermission: (roomId: string, writePermission: "ALL" | "ADMIN_ONLY") => void;
+  toggleCommunityModerator: (roomId: string, userId: string) => void;
   requestToSpeakInRoom: (roomId: string) => void;
   grantRoomSpeaker: (roomId: string, userId: string, allow: boolean) => void;
   grantRoomScreenShare: (roomId: string, userId: string, allow: boolean) => void;
@@ -365,6 +368,8 @@ interface AppContextValue {
   deleteConversation: (convId: string) => void;
   pinnedConvIds: string[];
   togglePinConversation: (convId: string) => void;
+  mutedConvIds: string[];
+  toggleMuteConversation: (convId: string) => void;
   isConversationHiddenForMe: (conv: Conversation) => boolean;
   getVisibleMessagesForMe: (conv: Conversation) => ChatMessage[];
   acceptConversation: (convId: string) => void;
@@ -736,6 +741,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [xpByUser, setXpByUser] = useState<Record<string, number>>({});
   const [communityRooms, setCommunityRooms] = useState<CommunityRoom[]>([]);
   const [activeCommunityRoomId, setActiveCommunityRoomId] = useState<string | null>(null);
+  const [pinnedConvIds, setPinnedConvIds] = useState<string[]>([]);
+  const [mutedConvIds, setMutedConvIds] = useState<string[]>([]);
   const [reportModalTarget, setReportModalTarget] = useState<{
     targetType: "POST" | "USER" | "COMMENT" | "ROOM";
     targetId: string;
@@ -1320,6 +1327,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       "adminPasswordChangedEmails",
       "bannedUserIds",
       "mutedUserIds",
+      "muteSanctions",
+      "banSanctions",
+      "bannedDeviceIds",
+      "userDeviceIds",
+      "xpByUser",
+      "communityRooms",
     ];
 
     // Kademeli ilk yükleme: önce aktif sekme verisi, ardından diğer gruplar yavaş yavaş alınır
@@ -1333,6 +1346,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       ["posts"],
       ["playlists"],
       ["friendRequests"],
+      ["communityRooms", "xpByUser"],
       ["registeredProfiles"],
       metaKeys,
     ];
@@ -2716,6 +2730,134 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentUser.id, isRemoteLoaded]);
 
+  // Aynı e-posta/Google hesabıyla giriş yapılan cihazlar arasında profil ve özel kasa (Günlük/Düşünceler/Kaydedilenler) senkronizasyonu
+  const vaultLoadedForEmailRef = useRef<string>("");
+  useEffect(() => {
+    if (!isRemoteLoaded || !currentEmail || isGuest) return;
+    const cleanEmail = currentEmail.trim().toLowerCase();
+    if (!cleanEmail) return;
+
+    // Aynı e-postaya sahip daha eski/ana profil varsa hesabı ona eşitle (PC & Telefon birleştirme)
+    const canonical = registeredProfiles.find(
+      (p) => p.email?.trim().toLowerCase() === cleanEmail
+    );
+    if (canonical && canonical.id && canonical.id !== currentUser.id) {
+      setCurrentUser({ ...canonical, email: cleanEmail });
+      return;
+    }
+
+    const fetchVault = async () => {
+      try {
+        const res = await fetch(
+          `${apiUrl}/api/user-vault?email=${encodeURIComponent(cleanEmail)}`,
+          { cache: "no-store" }
+        );
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          ok?: boolean;
+          vault?: {
+            privateNotes?: PrivateNote[];
+            deletedNoteIds?: string[];
+            savedPostIds?: string[];
+            friendIds?: string[];
+            closeFriendIds?: string[];
+            pinnedConvIds?: string[];
+            mutedConvIds?: string[];
+            journalLock?: JournalLockConfig;
+          } | null;
+        };
+        vaultLoadedForEmailRef.current = cleanEmail;
+        const v = data?.vault;
+        if (!v) return;
+        const delNoteSet = new Set(v.deletedNoteIds || []);
+        if (Array.isArray(v.privateNotes)) {
+          setPrivateNotes((prev) => {
+            const map = new Map<string, PrivateNote>();
+            prev.forEach((n) => {
+              if (n?.id && !delNoteSet.has(n.id)) map.set(n.id, n);
+            });
+            v.privateNotes!.forEach((n) => {
+              if (n?.id && !delNoteSet.has(n.id)) map.set(n.id, n);
+            });
+            return Array.from(map.values()).sort(
+              (a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0)
+            );
+          });
+        }
+        if (Array.isArray(v.savedPostIds) && v.savedPostIds.length > 0) {
+          setSavedPostIds((prev) =>
+            Array.from(new Set([...prev, ...v.savedPostIds!]))
+          );
+        }
+        if (Array.isArray(v.friendIds) && v.friendIds.length > 0) {
+          setFriendIds((prev) =>
+            Array.from(new Set([...prev, ...v.friendIds!]))
+          );
+        }
+        if (Array.isArray(v.closeFriendIds) && v.closeFriendIds.length > 0) {
+          setCloseFriendIds((prev) =>
+            Array.from(new Set([...prev, ...v.closeFriendIds!]))
+          );
+        }
+        if (Array.isArray(v.pinnedConvIds)) {
+          setPinnedConvIds(v.pinnedConvIds);
+        }
+        if (Array.isArray(v.mutedConvIds)) {
+          setMutedConvIds(v.mutedConvIds);
+        }
+      } catch {
+        // ignore
+      }
+    };
+    fetchVault();
+    const onFocusVault = () => fetchVault();
+    window.addEventListener("focus", onFocusVault);
+    const vaultTimer = setInterval(fetchVault, 15000);
+    return () => {
+      window.removeEventListener("focus", onFocusVault);
+      clearInterval(vaultTimer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isRemoteLoaded, currentEmail, isGuest, registeredProfiles.length]);
+
+  useEffect(() => {
+    if (!isRemoteLoaded || !currentEmail || isGuest) return;
+    const cleanEmail = currentEmail.trim().toLowerCase();
+    if (!cleanEmail || vaultLoadedForEmailRef.current !== cleanEmail) return;
+    const timer = setTimeout(() => {
+      fetch(`${apiUrl}/api/user-vault`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: cleanEmail,
+          vault: {
+            privateNotes,
+            deletedNoteIds: Array.from(deletedIdsRef.current).filter((id) =>
+              id.startsWith("pn_")
+            ),
+            savedPostIds,
+            friendIds,
+            closeFriendIds,
+            pinnedConvIds,
+            mutedConvIds,
+          },
+        }),
+      }).catch(() => {});
+    }, 600);
+    return () => clearTimeout(timer);
+  }, [
+    isRemoteLoaded,
+    currentEmail,
+    isGuest,
+    apiUrl,
+    privateNotes,
+    savedPostIds,
+    friendIds,
+    closeFriendIds,
+    pinnedConvIds,
+    mutedConvIds,
+  ]);
+
   const updateQuestProgress = (updater: (prev: typeof questProgress) => typeof questProgress) => {
     setQuestProgress((prev) => {
       const today = getTodayKey();
@@ -2752,7 +2894,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   };
 
   const getUserXp = (userId: string) => xpByUser[userId] || 0;
-  const getUserLevel = (userId: string) => Math.floor((xpByUser[userId] || 0) / 100) + 1;
+  const getUserLevel = (userId: string) => {
+    const xp = xpByUser[userId] || 0;
+    let lvl = 1;
+    while (xp >= 100 * (Math.pow(2, lvl) - 1) && lvl < 50) {
+      lvl += 1;
+    }
+    return lvl;
+  };
 
   const claimQuestReward = (questId: string, xpAmount: number) => {
     if (questProgress.claimedIds.includes(questId)) return;
@@ -2765,10 +2914,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   };
 
   const addPrivateNote = (note: Omit<PrivateNote, "id" | "createdAt">) => {
+    const now = Date.now();
     const newNote: PrivateNote = {
       ...note,
-      id: `pn_${Date.now()}`,
+      id: `pn_${now}`,
       createdAt: "Az önce",
+      createdAtMs: now,
     };
     setPrivateNotes((prev) => [newNote, ...prev]);
     awardXp(15);
@@ -4025,7 +4176,45 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     hidden: boolean;
   };
   const [hiddenConvMap, setHiddenConvMap] = useState<Record<string, HiddenConvEntry>>({});
-  const [pinnedConvIds, setPinnedConvIds] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !currentUser.id || currentUser.id === "u_me") {
+      setMutedConvIds([]);
+      return;
+    }
+    try {
+      const raw = localStorage.getItem(`satir_arasi_muted_convs_${currentUser.id}`);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          setMutedConvIds(parsed);
+          return;
+        }
+      }
+    } catch {
+      // ignore
+    }
+    setMutedConvIds([]);
+  }, [currentUser.id]);
+
+  const toggleMuteConversation = (convId: string) => {
+    setMutedConvIds((prev) => {
+      const exists = prev.includes(convId);
+      const next = exists ? prev.filter((id) => id !== convId) : [...prev, convId];
+      if (typeof window !== "undefined" && currentUser.id && currentUser.id !== "u_me") {
+        try {
+          localStorage.setItem(
+            `satir_arasi_muted_convs_${currentUser.id}`,
+            JSON.stringify(next)
+          );
+        } catch {
+          // ignore
+        }
+      }
+      showToast(exists ? "Sohbet sesi açıldı." : "Sohbet sessize alındı.");
+      return next;
+    });
+  };
 
   useEffect(() => {
     if (typeof window === "undefined" || !currentUser.id || currentUser.id === "u_me") {
@@ -5111,10 +5300,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     passcode?: string;
     maxMembers: 5 | 10 | 0;
     mode: "TEXT" | "VOICE";
+    writePermission?: "ALL" | "ADMIN_ONLY";
   }): boolean => {
     if (!requireAuthAction()) return false;
-    if (getUserLevel(currentUser.id) < 2 && !isAdmin) {
-      showToast("Oda veya topluluk açmak için en az Seviye 2 (100 XP) olmalısın.");
+    const minLevel = cfg.kind === "COMMUNITY" ? 5 : 2;
+    if (getUserLevel(currentUser.id) < minLevel && !isAdmin) {
+      showToast(
+        cfg.kind === "COMMUNITY"
+          ? "Topluluk sunucusu kurmak için en az Seviye 5 olmalısın."
+          : "Geçici oda açmak için en az Seviye 2 (100 XP) olmalısın."
+      );
       return false;
     }
     const cleanName = cfg.name.trim();
@@ -5134,6 +5329,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       passcode: cfg.access === "PASSCODE" ? cfg.passcode?.trim() || "1234" : undefined,
       maxMembers: cfg.maxMembers,
       mode: cfg.mode,
+      writePermission: cfg.writePermission || "ALL",
+      moderatorIds: [],
       memberIds: [currentUser.id],
       allowedSpeakers: [currentUser.id],
       allowedScreenSharers: [currentUser.id],
@@ -5154,9 +5351,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setCommunityRooms((prev) => [room, ...prev]);
     bumpLocalMutation();
     setActiveCommunityRoomId(room.id);
-    awardXp(25);
-    updateQuestProgress((p) => ({ ...p, weeklyRooms: p.weeklyRooms + 1 }));
-    showToast(`"${cleanName}" oluşturuldu (+25 XP)!`);
+    if (cfg.kind === "TEMP_ROOM") {
+      awardXp(25);
+      updateQuestProgress((p) => ({ ...p, weeklyRooms: p.weeklyRooms + 1 }));
+      showToast(`"${cleanName}" oluşturuldu (+25 XP)!`);
+    } else {
+      showToast(`"${cleanName}" topluluk sunucusu kuruldu!`);
+    }
     return true;
   };
 
@@ -5223,6 +5424,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       showToast("Hesabın susturulduğu için mesaj gönderemezsin.");
       return;
     }
+    const targetRoom = communityRooms.find((r) => r.id === roomId);
+    if (
+      targetRoom &&
+      targetRoom.writePermission === "ADMIN_ONLY" &&
+      targetRoom.ownerId !== currentUser.id &&
+      !(targetRoom.moderatorIds || []).includes(currentUser.id) &&
+      !isAdmin
+    ) {
+      showToast("Bu toplulukta yalnızca kurucu ve yöneticiler mesaj yazabilir.");
+      return;
+    }
     const clean = body.trim();
     if (!clean) return;
     const now = Date.now();
@@ -5242,6 +5454,48 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     );
     awardXp(2);
     updateQuestProgress((p) => ({ ...p, dailyMessages: p.dailyMessages + 1 }));
+  };
+
+  const updateCommunityWritePermission = (
+    roomId: string,
+    writePermission: "ALL" | "ADMIN_ONLY"
+  ) => {
+    setCommunityRooms((prev) =>
+      prev.map((r) => {
+        if (r.id !== roomId) return r;
+        if (
+          r.ownerId !== currentUser.id &&
+          !(r.moderatorIds || []).includes(currentUser.id) &&
+          !isAdmin
+        ) {
+          return r;
+        }
+        return { ...r, writePermission };
+      })
+    );
+    showToast(
+      writePermission === "ADMIN_ONLY"
+        ? "Mesaj izni: Sadece Kurucu & Yöneticiler"
+        : "Mesaj izni: Herkes yazabilir"
+    );
+  };
+
+  const toggleCommunityModerator = (roomId: string, userId: string) => {
+    setCommunityRooms((prev) =>
+      prev.map((r) => {
+        if (r.id !== roomId) return r;
+        if (r.ownerId !== currentUser.id && !isAdmin) return r;
+        const cur = r.moderatorIds || [];
+        const has = cur.includes(userId);
+        return {
+          ...r,
+          moderatorIds: has
+            ? cur.filter((id) => id !== userId)
+            : [...cur, userId],
+        };
+      })
+    );
+    showToast("Topluluk yönetici yetkisi güncellendi.");
   };
 
   const toggleCommunityRoomMode = (roomId: string) => {
@@ -5399,6 +5653,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         leaveCommunityRoom,
         sendCommunityMessage,
         toggleCommunityRoomMode,
+        updateCommunityWritePermission,
+        toggleCommunityModerator,
         requestToSpeakInRoom,
         grantRoomSpeaker,
         grantRoomScreenShare,
@@ -5504,6 +5760,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         deleteConversation,
         pinnedConvIds,
         togglePinConversation,
+        mutedConvIds,
+        toggleMuteConversation,
         isConversationHiddenForMe,
         getVisibleMessagesForMe,
         acceptConversation,

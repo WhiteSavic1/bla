@@ -40,6 +40,8 @@ import {
   Search,
   LogOut,
   Vote,
+  Bell,
+  BellOff,
 } from "lucide-react";
 import { useApp } from "@/context/AppContext";
 import { AudioDeviceSelector } from "@/components/AudioDeviceSelector";
@@ -84,6 +86,8 @@ export function ChatAndRoomView() {
     deleteConversation,
     pinnedConvIds,
     togglePinConversation,
+    mutedConvIds,
+    toggleMuteConversation,
     isConversationHiddenForMe,
     getVisibleMessagesForMe,
     sendChatMessage,
@@ -725,6 +729,7 @@ export function ChatAndRoomView() {
   ]);
 
   const getUnreadCount = (conv: (typeof myConversations)[number]): number => {
+    if (mutedConvIds.includes(conv.id)) return 0;
     if (
       activeConv?.id === conv.id &&
       isViewingActiveConvMessages
@@ -1056,6 +1061,26 @@ export function ChatAndRoomView() {
                           })()}
                         </div>
                       </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => toggleMuteConversation(conv.id)}
+                      title={
+                        mutedConvIds.includes(conv.id)
+                          ? "Sohbetin Sesini Aç"
+                          : "Sohbeti Sessize Al"
+                      }
+                      className={`rounded-lg p-1.5 shrink-0 transition ${
+                        mutedConvIds.includes(conv.id)
+                          ? "text-amber-400 bg-amber-500/15 hover:bg-amber-500/25"
+                          : "text-gray-500 hover:bg-white/10 hover:text-gray-300"
+                      }`}
+                    >
+                      {mutedConvIds.includes(conv.id) ? (
+                        <BellOff className="h-3.5 w-3.5" />
+                      ) : (
+                        <Bell className="h-3.5 w-3.5" />
+                      )}
                     </button>
                     <button
                       type="button"

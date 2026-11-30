@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import { useApp } from "@/context/AppContext";
 import { useTextHistory } from "@/hooks/useTextHistory";
-import { FONT_STYLE_OPTIONS, getFontClass } from "@/lib/constants";
+import { FONT_STYLE_OPTIONS, getFontClass, formatRelativeTime } from "@/lib/constants";
 import { FontStyle } from "@/types/persona";
 import { PatternLockGrid } from "./PatternLockGrid";
 
@@ -387,7 +387,7 @@ export function PrivateNotesView({
                   {note.title}
                 </h3>
                 <span className="text-[11px] text-gray-500">
-                  {note.createdAt}
+                  {formatRelativeTime(note.createdAtMs, note.createdAt)}
                 </span>
               </div>
               <button

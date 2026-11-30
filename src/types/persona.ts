@@ -257,6 +257,8 @@ export interface CommunityRoom {
   passcode?: string;
   maxMembers: 5 | 10 | 0; // 0 = sınırsız
   mode: "TEXT" | "VOICE";
+  writePermission?: "ALL" | "ADMIN_ONLY";
+  moderatorIds?: string[];
   memberIds: string[];
   allowedSpeakers: string[];
   allowedScreenSharers: string[];
