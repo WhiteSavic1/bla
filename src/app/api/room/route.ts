@@ -91,9 +91,24 @@ export async function POST(req: Request) {
     if (body && body.listeningRoom && typeof body.listeningRoom === "object") {
       const convId = body.convId || body.listeningRoom.roomConvId;
       const key = convId ? `room:${convId}` : "shared:listeningRoom";
+      const existing = (await kvGetJson(key)) as Record<string, unknown> | null;
+      const existingParticipants = Array.isArray(existing?.participantIds)
+        ? (existing!.participantIds as string[])
+        : [];
+      const incomingParticipants = Array.isArray(body.listeningRoom.participantIds)
+        ? (body.listeningRoom.participantIds as string[])
+        : [];
+      const mergedParticipants =
+        existingParticipants.length > incomingParticipants.length
+          ? existingParticipants
+          : incomingParticipants;
+      const mergedRoom = {
+        ...body.listeningRoom,
+        participantIds: mergedParticipants,
+      };
       const stamped = body.stampPosition
-        ? { ...body.listeningRoom, positionUpdatedAt: serverNow }
-        : body.listeningRoom;
+        ? { ...mergedRoom, positionUpdatedAt: serverNow }
+        : mergedRoom;
       await kvSetJson(key, stamped);
       emitRealtimeEvent({
         type: "room",

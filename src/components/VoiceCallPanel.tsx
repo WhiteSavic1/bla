@@ -134,6 +134,7 @@ export function VoiceCallPanel() {
     setNoiseSuppressionMode,
     micSensitivityDb,
     communityRooms,
+    activeCommunityRoomId,
   } = useApp();
   const callApi = `${apiBaseUrl}/api/call`;
 
@@ -150,8 +151,15 @@ export function VoiceCallPanel() {
           Boolean(c.memberIds?.includes(currentUser.id))
     )?.id || null;
   const viewedConvId =
-    activeSection === "CHAT" ? activeConversationId || myFirstConvId : null;
+    activeSection === "CHAT"
+      ? activeConversationId || myFirstConvId
+      : activeSection === "COMMUNITIES"
+      ? activeCommunityRoomId
+      : null;
   const convId = activeCallConvId || viewedConvId || "";
+  const isCommunityCall = communityRooms.some(
+    (r) => r.id === (remoteCall?.convId || convId)
+  );
   const convIdRef = useRef(convId);
   convIdRef.current = convId;
 
@@ -1569,6 +1577,23 @@ export function VoiceCallPanel() {
     }
   };
 
+  const voiceShortcutActionsRef = useRef({ toggleMute, toggleDeafen });
+  voiceShortcutActionsRef.current = { toggleMute, toggleDeafen };
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onVoiceShortcut = (e: Event) => {
+      if (!isInCallRef.current) return;
+      const action = (e as CustomEvent<{ action?: string }>).detail?.action;
+      if (action === "MUTE") voiceShortcutActionsRef.current.toggleMute();
+      else if (action === "DEAFEN") voiceShortcutActionsRef.current.toggleDeafen();
+    };
+    window.addEventListener("satir_arasi_voice_shortcut", onVoiceShortcut);
+    return () => {
+      window.removeEventListener("satir_arasi_voice_shortcut", onVoiceShortcut);
+    };
+  }, []);
+
   const applyScreenSenderQuality = (
     sender: RTCRtpSender,
     maxBitrate: number,
@@ -1994,7 +2019,11 @@ export function VoiceCallPanel() {
   }
 
   return (
-    <div className="sticky top-0 z-30 shrink-0 w-full border-b border-emerald-500/25 bg-[#0E1716]/95 pl-16 pr-4 py-2.5 backdrop-blur-xl">
+    <div
+      className={`${
+        isCommunityCall && activeSection === "CHAT" ? "hidden" : ""
+      } sticky top-0 z-30 shrink-0 w-full border-b border-emerald-500/25 bg-[#0E1716]/95 pl-16 pr-4 py-2.5 backdrop-blur-xl`}
+    >
       <div className="mx-auto max-w-[1440px] space-y-2">
         <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
 

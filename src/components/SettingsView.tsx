@@ -17,6 +17,7 @@ import {
   Sun,
   Moon,
   Monitor,
+  Keyboard,
 } from "lucide-react";
 import { useApp } from "@/context/AppContext";
 import { useTextHistory } from "@/hooks/useTextHistory";
@@ -61,11 +62,11 @@ export function SettingsView() {
   } = useApp();
 
   const [recordingShortcut, setRecordingShortcut] = useState<
-    "playPause" | "nextTrack" | "prevTrack" | null
+    "playPause" | "nextTrack" | "prevTrack" | "toggleMute" | "toggleDeafen" | null
   >(null);
 
   const [tab, setTab] = useState<
-    "PROFILE" | "APPEARANCE" | "MUSIC" | "SECURITY" | "SAVED" | "LIKED"
+    "PROFILE" | "APPEARANCE" | "MUSIC" | "SHORTCUTS" | "SECURITY" | "SAVED" | "LIKED"
   >("PROFILE");
 
   // Profile form state
@@ -317,6 +318,7 @@ export function SettingsView() {
     { id: "PROFILE", label: "Profil & Alıntı", icon: <User className="h-3.5 w-3.5" /> },
     { id: "APPEARANCE", label: "Akış Arka Planı", icon: <ImageIcon className="h-3.5 w-3.5" /> },
     { id: "MUSIC", label: "Müzik & 30sn", icon: <Music className="h-3.5 w-3.5" /> },
+    { id: "SHORTCUTS", label: "Tuş Kombinasyonları", icon: <Keyboard className="h-3.5 w-3.5" /> },
     { id: "SECURITY", label: "Günlük Kilidi & Destek", icon: <Lock className="h-3.5 w-3.5" /> },
     { id: "SAVED", label: `Kaydettiklerim (${savedPosts.length})`, icon: <Bookmark className="h-3.5 w-3.5" /> },
     { id: "LIKED", label: `Beğendiklerim (${likedPosts.length})`, icon: <Heart className="h-3.5 w-3.5" /> },
@@ -844,48 +846,13 @@ export function SettingsView() {
         </form>
       )}
 
-      {/* 4. Günlük & Düşüncelerim Kilidi + Gizlilik Tercihleri */}
-      {tab === "SECURITY" && (
+      {/* 4. Tuş Kombinasyonları */}
+      {tab === "SHORTCUTS" && (
         <div className="space-y-6">
-          <div className="rounded-2xl border border-white/10 bg-[#151821]/90 p-6 space-y-4">
-            <h2 className="text-sm font-semibold text-white">
-              Gizlilik & Ses Tercihleri
-            </h2>
-            <label className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#0F1115] px-4 py-3 text-xs cursor-pointer">
-              <div>
-                <div className="font-medium text-white">Çevrimiçi Durumumu Gizle</div>
-                <div className="text-[11px] text-gray-400">
-                  Açıkken diğer kullanıcılar seni aktif/çevrimiçi olarak görmez.
-                </div>
-              </div>
-              <input
-                type="checkbox"
-                checked={hideOnlineStatus}
-                onChange={(e) => setHideOnlineStatus(e.target.checked)}
-                className="h-4 w-4 accent-indigo-500"
-              />
-            </label>
-            <label className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#0F1115] px-4 py-3 text-xs cursor-pointer">
-              <div>
-                <div className="font-medium text-white">Arayüz & Bildirim Seslerini Sustur</div>
-                <div className="text-[11px] text-gray-400">
-                  Bildirim ve ek arayüz uyarı seslerini sessize alır.
-                </div>
-              </div>
-              <input
-                type="checkbox"
-                checked={muteUiSounds}
-                onChange={(e) => setMuteUiSounds(e.target.checked)}
-                className="h-4 w-4 accent-indigo-500"
-              />
-            </label>
-          </div>
-
-          {/* Müzik & Medya Tuş Kısayolları */}
           <div className="rounded-2xl border border-white/10 bg-[#151821]/90 p-6 space-y-4">
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-sm font-semibold text-white">
-                Müzik &amp; Medya Tuş Kısayolları
+                Tuş Kombinasyonları (Sesli &amp; Medya)
               </h2>
               <button
                 type="button"
@@ -894,9 +861,11 @@ export function SettingsView() {
                     playPause: "Alt+P",
                     nextTrack: "Alt+N",
                     prevTrack: "Alt+B",
+                    toggleMute: "Ctrl+Shift+M",
+                    toggleDeafen: "Ctrl+Shift+D",
                   });
                   setRecordingShortcut(null);
-                  showToast("Kısayollar varsayılana sıfırlandı.");
+                  showToast("Tüm kısayollar varsayılana sıfırlandı.");
                 }}
                 className="rounded-lg border border-white/10 px-2.5 py-1 text-[11px] text-gray-300 hover:bg-white/10"
               >
@@ -907,10 +876,12 @@ export function SettingsView() {
               Site açıkken kullanmak istediğin tuş kombinasyonunu değiştirmek için ilgili kutuya tıklayıp yeni tuşlara basabilirsin. Not: Tarayıcı güvenlik kısıtlamaları nedeniyle başka bir uygulama (alttab) üzerindeyken yalnızca klavyedeki donanımsal{" "}
               <strong className="text-gray-200">Medya Tuşları (⏯ ⏭ ⏮)</strong> çalışır; özel tuş kombinasyonları sekme odağındayken çalışır.
             </p>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               {(
                 [
-                  { key: "playPause", label: "Oynat / Duraklat" },
+                  { key: "toggleMute", label: "Mikrofon Sustur / Aç" },
+                  { key: "toggleDeafen", label: "Sağırlaştır / Kapat" },
+                  { key: "playPause", label: "Müzik Oynat / Duraklat" },
                   { key: "prevTrack", label: "Önceki Şarkı" },
                   { key: "nextTrack", label: "Sonraki Şarkı" },
                 ] as const
@@ -961,6 +932,45 @@ export function SettingsView() {
                 );
               })}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* 5. Günlük & Düşüncelerim Kilidi + Gizlilik Tercihleri */}
+      {tab === "SECURITY" && (
+        <div className="space-y-6">
+          <div className="rounded-2xl border border-white/10 bg-[#151821]/90 p-6 space-y-4">
+            <h2 className="text-sm font-semibold text-white">
+              Gizlilik & Ses Tercihleri
+            </h2>
+            <label className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#0F1115] px-4 py-3 text-xs cursor-pointer">
+              <div>
+                <div className="font-medium text-white">Çevrimiçi Durumumu Gizle</div>
+                <div className="text-[11px] text-gray-400">
+                  Açıkken diğer kullanıcılar seni aktif/çevrimiçi olarak görmez.
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={hideOnlineStatus}
+                onChange={(e) => setHideOnlineStatus(e.target.checked)}
+                className="h-4 w-4 accent-indigo-500"
+              />
+            </label>
+            <label className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#0F1115] px-4 py-3 text-xs cursor-pointer">
+              <div>
+                <div className="font-medium text-white">Arayüz & Bildirim Seslerini Sustur</div>
+                <div className="text-[11px] text-gray-400">
+                  Bildirim ve ek arayüz uyarı seslerini sessize alır.
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={muteUiSounds}
+                onChange={(e) => setMuteUiSounds(e.target.checked)}
+                className="h-4 w-4 accent-indigo-500"
+              />
+            </label>
           </div>
 
           <form

@@ -429,11 +429,19 @@ interface AppContextValue {
   roomRecommendationsLoading: boolean;
   refreshRoomRecommendations: () => Promise<void>;
   saveRecommendedPlaylist: () => void;
-  mediaShortcuts: { playPause: string; nextTrack: string; prevTrack: string };
+  mediaShortcuts: {
+    playPause: string;
+    nextTrack: string;
+    prevTrack: string;
+    toggleMute: string;
+    toggleDeafen: string;
+  };
   setMediaShortcuts: (next: {
     playPause: string;
     nextTrack: string;
     prevTrack: string;
+    toggleMute: string;
+    toggleDeafen: string;
   }) => void;
 
   // Toast feedback
@@ -1276,13 +1284,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           Array.isArray(remote.registeredProfiles) &&
           remote.registeredProfiles.length > 0
         ) {
-          setRegisteredProfiles(() => {
+          setRegisteredProfiles((prev) => {
             const cleaned = (remote.registeredProfiles as UserProfile[]).filter(
               (u) => u?.id && !deletedIdsRef.current.has(u.id)
             );
+            const merged = mergeProfiles(prev, cleaned).filter(
+              (u) => u?.id && !deletedIdsRef.current.has(u.id)
+            );
             lastSyncedPerKeyRef.current.registeredProfiles =
-              JSON.stringify(cleaned);
-            return cleaned;
+              JSON.stringify(merged);
+            return merged;
           });
         }
         if (Array.isArray(remote.adminRequests)) {
@@ -1842,6 +1853,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         id: req.fromUserId,
         nickname: req.fromNickname,
         username: req.fromNickname.toLowerCase().replace(/[^a-z0-9ğüşıöç]+/g, "_") || "kullanici",
+        bio: "",
+        currentMood: "#gece-yarısı",
+      });
+    }
+    if (req.status === "ACCEPTED" && !knownUserIds.has(req.toUserId)) {
+      knownUserIds.add(req.toUserId);
+      const convMatch = conversations.find((c) => !c.isGroup && (c.peerId === req.toUserId || c.initiatorId === req.toUserId));
+      const fallbackNick =
+        convMatch?.messages?.find((m) => m.senderId === req.toUserId)
+          ?.senderNickname || "Arkadaş";
+      postDerivedProfiles.push({
+        id: req.toUserId,
+        nickname: fallbackNick,
+        username: fallbackNick.toLowerCase().replace(/[^a-z0-9ğüşıöç]+/g, "_") || "kullanici",
         bio: "",
         currentMood: "#gece-yarısı",
       });
@@ -5076,27 +5101,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   };
 
   const voteSkipRoomTrack = () => {
-    let shouldSkip = false;
-    updateRoomAndSync((prev) => {
-      if (!prev.currentTrack) return prev;
-      const curVotes = prev.skipVotes || [];
-      const hasVoted = curVotes.includes(currentUser.id);
-      const nextVotes = hasVoted
-        ? curVotes.filter((id) => id !== currentUser.id)
-        : [...curVotes, currentUser.id];
-      const needed = Math.max(
-        1,
-        Math.ceil((prev.participantIds?.length || 1) / 2)
-      );
-      if (nextVotes.length >= needed) {
-        shouldSkip = true;
-        return { ...prev, skipVotes: [] };
-      }
-      return { ...prev, skipVotes: nextVotes };
-    });
-    if (shouldSkip) {
+    const curRoom = getRoomForConv(effectiveJoinedRoomConvId || activeConversationId);
+    if (!curRoom.currentTrack) return;
+    const curVotes = curRoom.skipVotes || [];
+    const hasVoted = curVotes.includes(currentUser.id);
+    const nextVotes = hasVoted
+      ? curVotes.filter((id) => id !== currentUser.id)
+      : [...curVotes, currentUser.id];
+    const totalListeners = Math.max(1, (curRoom.participantIds || []).length);
+    const needed = Math.floor(totalListeners / 2) + 1;
+
+    if (nextVotes.length >= needed) {
+      updateRoomAndSync((prev) => ({ ...prev, skipVotes: [] }));
       skipRoomTrack(false);
       showToast("Geçme oyu tamamlandı, sıradaki şarkıya geçildi!");
+    } else {
+      updateRoomAndSync((prev) => ({ ...prev, skipVotes: nextVotes }));
+      showToast(`Geçme oyu verildi (${nextVotes.length}/${needed}).`);
     }
   };
 
@@ -5203,18 +5224,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     playPause: "Alt+P",
     nextTrack: "Alt+N",
     prevTrack: "Alt+B",
+    toggleMute: "Ctrl+Shift+M",
+    toggleDeafen: "Ctrl+Shift+D",
   };
   const [mediaShortcuts, setMediaShortcutsState] = useState<{
     playPause: string;
     nextTrack: string;
     prevTrack: string;
+    toggleMute: string;
+    toggleDeafen: string;
   }>(() => {
     if (typeof window === "undefined") return DEFAULT_MEDIA_SHORTCUTS;
     try {
       const raw = localStorage.getItem("satir_arasi_media_shortcuts_v1");
       if (raw) {
         const p = JSON.parse(raw);
-        if (p && p.playPause && p.nextTrack && p.prevTrack) return p;
+        if (p && p.playPause && p.nextTrack && p.prevTrack) {
+          return {
+            ...DEFAULT_MEDIA_SHORTCUTS,
+            ...p,
+          };
+        }
       }
     } catch {
       // ignore
@@ -5226,6 +5256,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     playPause: string;
     nextTrack: string;
     prevTrack: string;
+    toggleMute: string;
+    toggleDeafen: string;
   }) => {
     setMediaShortcutsState(next);
     try {
@@ -5295,14 +5327,34 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         tag === "SELECT" ||
         Boolean(target?.isContentEditable);
 
+      const sc = mediaShortcutsRef.current;
+      const hasModifier = e.altKey || e.ctrlKey || e.metaKey;
+
+      if (matchesCombo(e, sc.toggleMute) && (!isTyping || hasModifier)) {
+        e.preventDefault();
+        window.dispatchEvent(
+          new CustomEvent("satir_arasi_voice_shortcut", {
+            detail: { action: "MUTE" },
+          })
+        );
+        return;
+      }
+      if (matchesCombo(e, sc.toggleDeafen) && (!isTyping || hasModifier)) {
+        e.preventDefault();
+        window.dispatchEvent(
+          new CustomEvent("satir_arasi_voice_shortcut", {
+            detail: { action: "DEAFEN" },
+          })
+        );
+        return;
+      }
+
       const act = shortcutActionsRef.current;
       if (!act.hasRoom && !act.hasGlobal) return;
 
-      const sc = mediaShortcutsRef.current;
       const isMediaPlayPause = e.key === "MediaPlayPause";
       const isMediaNext = e.key === "MediaTrackNext";
       const isMediaPrev = e.key === "MediaTrackPrevious";
-      const hasModifier = e.altKey || e.ctrlKey || e.metaKey;
 
       const hitPlay =
         isMediaPlayPause ||

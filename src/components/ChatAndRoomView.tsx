@@ -136,7 +136,71 @@ export function ChatAndRoomView() {
     requestConfirm,
     startVoiceCall,
     onlineUserIds,
+    apiBaseUrl,
   } = useApp();
+
+  const [activeCallsByConv, setActiveCallsByConv] = useState<
+    Record<
+      string,
+      {
+        callId: string;
+        convId: string;
+        participants: { id: string; nickname: string }[];
+        targetUserIds?: string[];
+      }
+    >
+  >({});
+
+  useEffect(() => {
+    if (!currentUser?.id) return;
+    let cancelled = false;
+    const pollCalls = async () => {
+      try {
+        const ids = conversations
+          .map((c) => c.id)
+          .filter(Boolean)
+          .slice(0, 100)
+          .join(",");
+        const res = await fetch(
+          `${apiBaseUrl}/api/call?convIds=${encodeURIComponent(
+            ids
+          )}&userId=${encodeURIComponent(currentUser.id)}`,
+          { cache: "no-store" }
+        );
+        if (!res.ok || cancelled) return;
+        const data = (await res.json()) as {
+          activeCalls?: {
+            callId: string;
+            convId: string;
+            participants: { id: string; nickname: string }[];
+            targetUserIds?: string[];
+          }[];
+        };
+        if (cancelled) return;
+        const map: Record<
+          string,
+          {
+            callId: string;
+            convId: string;
+            participants: { id: string; nickname: string }[];
+            targetUserIds?: string[];
+          }
+        > = {};
+        (data.activeCalls || []).forEach((c) => {
+          if (c?.convId) map[c.convId] = c;
+        });
+        setActiveCallsByConv(map);
+      } catch {
+        // ignore
+      }
+    };
+    pollCalls();
+    const timer = setInterval(pollCalls, 3000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [apiBaseUrl, currentUser?.id, conversations]);
 
   const [msgText, setMsgText] = useState("");
   const [showTrackSender, setShowTrackSender] = useState(false);
@@ -967,11 +1031,31 @@ export function ChatAndRoomView() {
                 const convRoomUsersCount = (
                   getRoomForConv(conv.id).participantIds || []
                 ).length;
+                const peerId = !isGroup ? getOtherPeerId(conv) : "";
+                const activeCallInfo =
+                  activeCallsByConv[conv.id] ||
+                  (!isGroup && peerId
+                    ? Object.values(activeCallsByConv).find(
+                        (ac) =>
+                          ac.participants.length <= 2 &&
+                          ac.participants.some((pt) => pt.id === peerId) &&
+                          (ac.participants.some((pt) => pt.id === currentUser.id) ||
+                            ac.targetUserIds?.includes(currentUser.id))
+                      )
+                    : undefined);
+                const isIncomingCall = Boolean(
+                  activeCallInfo &&
+                    !activeCallInfo.participants.some(
+                      (pt) => pt.id === currentUser.id
+                    )
+                );
                 return (
                   <div
                     key={conv.id}
                     className={`flex w-full items-center gap-2 rounded-xl p-2 transition ${
-                      isSelected
+                      isIncomingCall
+                        ? "bg-emerald-500/15 border border-emerald-400/50 animate-pulse"
+                        : isSelected
                         ? "bg-indigo-600/20 border border-indigo-500/30"
                         : unreadCount > 0
                         ? "bg-rose-500/10 border border-rose-500/25 hover:bg-rose-500/15"
@@ -1025,6 +1109,17 @@ export function ChatAndRoomView() {
                             {displayTitle}
                           </span>
                           <div className="flex items-center gap-1 shrink-0">
+                            {isIncomingCall ? (
+                              <span className="flex items-center gap-1 rounded-full bg-emerald-500 px-1.5 py-0.5 text-[9px] font-bold text-black shadow shrink-0">
+                                <Phone className="h-2.5 w-2.5 animate-bounce" />
+                                <span>Arıyor!</span>
+                              </span>
+                            ) : activeCallInfo ? (
+                              <span className="flex items-center gap-0.5 rounded bg-emerald-500/20 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-300 shrink-0">
+                                <Phone className="h-2.5 w-2.5" />
+                                <span>Seste</span>
+                              </span>
+                            ) : null}
                             {isInThisRoom ? (
                               <span className="flex items-center gap-0.5 rounded bg-emerald-500/20 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-300 shrink-0">
                                 <Headphones className="h-2.5 w-2.5" />
@@ -2419,10 +2514,10 @@ export function ChatAndRoomView() {
                 </button>
                 {listeningRoom.currentTrack && (() => {
                   const votes = listeningRoom.skipVotes || [];
-                  const needed = Math.max(
-                    1,
-                    Math.ceil(((listeningRoom.participantIds || []).length || 1) / 2)
-                  );
+                  const needed =
+                    Math.floor(
+                      Math.max(1, (listeningRoom.participantIds || []).length) / 2
+                    ) + 1;
                   const voted = votes.includes(currentUser.id);
                   return (
                     <button
