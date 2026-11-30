@@ -191,7 +191,9 @@ export function VoiceCallPanel() {
   const [hasRemoteVideo, setHasRemoteVideo] = useState(false);
   const [remoteStreamerIds, setRemoteStreamerIds] = useState<string[]>([]);
   const [watchedStreamerId, setWatchedStreamerId] = useState<string | null>(null);
-  const [isWatchingRemoteStream, setIsWatchingRemoteStream] = useState(false);
+  const [watchedRemoteIds, setWatchedRemoteIds] = useState<string[]>([]);
+  const isWatchingRemoteStream = watchedRemoteIds.length > 0;
+  const [isWatchingLocalStream, setIsWatchingLocalStream] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isStreamUiIdle, setIsStreamUiIdle] = useState(false);
   const streamIdleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -450,7 +452,8 @@ export function VoiceCallPanel() {
     setHasRemoteVideo(false);
     setRemoteStreamerIds([]);
     setWatchedStreamerId(null);
-    setIsWatchingRemoteStream(false);
+    setWatchedRemoteIds([]);
+    setIsWatchingLocalStream(false);
     remoteVideoStreamRef.current = null;
     remoteStreamsByPeerRef.current.clear();
     streamAudioGainNodesRef.current = [];
@@ -1062,11 +1065,12 @@ export function VoiceCallPanel() {
           remoteStreamsByPeerRef.current.delete(peerId);
           const remainingIds = Array.from(remoteStreamsByPeerRef.current.keys());
           setRemoteStreamerIds(remainingIds);
+          setWatchedRemoteIds((prev) => prev.filter((id) => id !== peerId));
           if (remainingIds.length === 0) {
             remoteVideoStreamRef.current = null;
             setHasRemoteVideo(false);
             setWatchedStreamerId(null);
-            setIsWatchingRemoteStream(false);
+            setWatchedRemoteIds([]);
             setStreamCtxMenu(null);
             if (remoteVideoRef.current) remoteVideoRef.current.srcObject = null;
             if (document.fullscreenElement) {
@@ -1442,10 +1446,11 @@ export function VoiceCallPanel() {
               remoteStreamsByPeerRef.current.delete(peerId);
               const remIds = Array.from(remoteStreamsByPeerRef.current.keys());
               setRemoteStreamerIds(remIds);
+              setWatchedRemoteIds((prev) => prev.filter((id) => id !== peerId));
               if (remIds.length === 0) {
                 setHasRemoteVideo(false);
                 setWatchedStreamerId(null);
-                setIsWatchingRemoteStream(false);
+                setWatchedRemoteIds([]);
                 if (remoteVideoRef.current) remoteVideoRef.current.srcObject = null;
                 if (document.fullscreenElement) {
                   document.exitFullscreen().catch(() => {});
@@ -1646,6 +1651,7 @@ export function VoiceCallPanel() {
         localScreenPreviewRef.current.srcObject = null;
       }
       setIsScreenSharing(false);
+      setIsWatchingLocalStream(false);
       callSfx.screenOff();
       await triggerRenegotiationAll();
       return;
@@ -2339,31 +2345,41 @@ export function VoiceCallPanel() {
                     remoteCall?.participants.find((p) => p.id === sid)?.nickname ||
                     users.find((u) => u.id === sid)?.nickname ||
                     "Yayın";
-                  const isCurrentlyWatched =
-                    isWatchingRemoteStream &&
-                    (watchedStreamerId === sid ||
-                      (!watchedStreamerId && remoteStreamerIds[0] === sid));
+                  const isCurrentlyWatched = watchedRemoteIds.includes(sid);
                   return (
                     <button
                       key={sid}
                       type="button"
                       onClick={() => {
-                        setWatchedStreamerId(sid === "default" ? null : sid);
-                        setIsWatchingRemoteStream(true);
+                        if (isCurrentlyWatched) {
+                          setWatchedRemoteIds((prev) =>
+                            prev.filter((id) => id !== sid)
+                          );
+                          setWatchedStreamerId((prev) =>
+                            prev === sid ? null : prev
+                          );
+                        } else {
+                          setWatchedRemoteIds((prev) =>
+                            prev.includes(sid) ? prev : [...prev, sid]
+                          );
+                          setWatchedStreamerId(sid === "default" ? null : sid);
+                        }
                       }}
                       className={`flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition ${
                         isCurrentlyWatched
-                          ? "bg-emerald-500 text-black font-semibold"
+                          ? "bg-emerald-500 text-black font-semibold hover:bg-emerald-400"
                           : "bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30"
                       }`}
                     >
                       <Monitor className="h-3.5 w-3.5" />
                       <span>
                         {remoteStreamerIds.length > 1
-                          ? `${sName} Yayını İzle`
+                          ? isCurrentlyWatched
+                            ? `${sName} İzlemeyi Bırak`
+                            : `${sName} İzlemeye Başla`
                           : isCurrentlyWatched
-                          ? "Yayın İzleniyor"
-                          : "Yayını İzle"}
+                          ? "İzlemeyi Bırak"
+                          : "İzlemeye Başla"}
                       </span>
                     </button>
                   );
@@ -2469,26 +2485,18 @@ export function VoiceCallPanel() {
         </div>
       )}
 
-      {(isScreenSharing || (hasRemoteVideo && isWatchingRemoteStream)) && (
+      {(isScreenSharing || hasRemoteVideo) && (
         <div className="relative space-y-2">
-          {/* Çoklu Yayın Izgarası (Discord Tarzı) */}
-          <div
-            className={`grid gap-2.5 ${
-              remoteStreamerIds.length + (isScreenSharing ? 1 : 0) >= 3
-                ? "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3"
-                : remoteStreamerIds.length + (isScreenSharing ? 1 : 0) === 2
-                ? "grid-cols-1 sm:grid-cols-2"
-                : "grid-cols-1"
-            }`}
-          >
+          {/* Çoklu Yayın Yan Yana Dizilimi (Fazlalık Siyahlık Olmadan) */}
+          <div className="flex flex-wrap items-center justify-center gap-3">
             {hasRemoteVideo &&
-              isWatchingRemoteStream &&
               (remoteStreamerIds.length > 0 ? remoteStreamerIds : ["default"]).map(
                 (sid) => {
                   const sName =
                     remoteCall?.participants.find((p) => p.id === sid)?.nickname ||
                     users.find((u) => u.id === sid)?.nickname ||
                     "Yayın";
+                  const isWatched = watchedRemoteIds.includes(sid);
                   const isFocused = watchedStreamerId === sid;
                   const streamObj =
                     sid === "default"
@@ -2496,15 +2504,43 @@ export function VoiceCallPanel() {
                       : remoteStreamsByPeerRef.current.get(sid) ||
                         remoteVideoStreamRef.current;
 
+                  if (!isWatched) {
+                    return (
+                      <div
+                        key={`stream_card_idle_${sid}`}
+                        className="flex h-36 w-64 sm:w-72 flex-col items-center justify-center gap-2.5 rounded-xl border border-emerald-500/30 bg-[#0B1012]/90 p-4 text-center"
+                      >
+                        <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-300">
+                          <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
+                          <span>{sName} · Canlı Yayın</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setWatchedRemoteIds((prev) =>
+                              prev.includes(sid) ? prev : [...prev, sid]
+                            );
+                            setWatchedStreamerId(sid === "default" ? null : sid);
+                          }}
+                          className="flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-black transition hover:bg-emerald-400"
+                        >
+                          <Monitor className="h-3.5 w-3.5" />
+                          <span>İzlemeye Başla</span>
+                        </button>
+                      </div>
+                    );
+                  }
+
                   return (
                     <div
                       key={`stream_card_${sid}`}
                       ref={
-                        isFocused || remoteStreamerIds.length <= 1
+                        isFocused || watchedRemoteIds.length <= 1
                           ? screenContainerRef
                           : undefined
                       }
                       onMouseMove={(e) => {
+                        if (!isFullscreen) return;
                         if (Math.abs(e.movementX) < 2 && Math.abs(e.movementY) < 2) {
                           return;
                         }
@@ -2516,6 +2552,7 @@ export function VoiceCallPanel() {
                         }, 2000);
                       }}
                       onMouseLeave={() => {
+                        if (!isFullscreen) return;
                         if (streamIdleTimerRef.current)
                           clearTimeout(streamIdleTimerRef.current);
                         setIsStreamUiIdle(true);
@@ -2525,23 +2562,25 @@ export function VoiceCallPanel() {
                         setIsStreamUiIdle(false);
                         setStreamCtxMenu({ x: e.clientX, y: e.clientY });
                       }}
-                      className={`relative flex flex-col justify-between overflow-hidden bg-black transition-all ${
-                        isStreamUiIdle ? "cursor-none" : ""
+                      className={`group relative overflow-hidden bg-black transition-all ${
+                        isFullscreen && isStreamUiIdle ? "cursor-none" : ""
                       } ${
-                        isFullscreen && (isFocused || remoteStreamerIds.length <= 1)
-                          ? "fixed inset-0 z-50 h-[100dvh] w-screen rounded-none border-0"
-                          : `rounded-xl border ${
+                        isFullscreen && (isFocused || watchedRemoteIds.length <= 1)
+                          ? "fixed inset-0 z-50 flex h-[100dvh] w-screen items-center justify-center rounded-none border-0"
+                          : `w-fit max-w-full rounded-xl border ${
                               isFocused
-                                ? "sm:col-span-2 lg:col-span-3 border-emerald-400/60"
+                                ? "border-emerald-400/70"
                                 : "border-white/15"
                             }`
                       }`}
                     >
                       <div
-                        className={`absolute left-2 top-2 z-10 flex items-center gap-1.5 rounded-lg bg-black/75 px-2 py-0.5 text-[10px] font-semibold text-emerald-300 transition-opacity duration-300 ${
-                          isStreamUiIdle
-                            ? "opacity-0 pointer-events-none"
-                            : "opacity-100"
+                        className={`absolute left-2 top-2 z-10 flex items-center gap-1.5 rounded-lg bg-black/75 px-2 py-0.5 text-[10px] font-semibold text-emerald-300 transition-opacity duration-200 ${
+                          isFullscreen
+                            ? isStreamUiIdle
+                              ? "opacity-0 pointer-events-none"
+                              : "opacity-100"
+                            : "opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto"
                         }`}
                       >
                         <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
@@ -2550,7 +2589,7 @@ export function VoiceCallPanel() {
 
                       <video
                         ref={(el) => {
-                          if (isFocused || remoteStreamerIds.length <= 1) {
+                          if (isFocused || watchedRemoteIds.length <= 1) {
                             remoteVideoRef.current = el;
                           }
                           if (el && streamObj && el.srcObject !== streamObj) {
@@ -2562,20 +2601,22 @@ export function VoiceCallPanel() {
                         playsInline
                         muted
                         className={
-                          isFullscreen && (isFocused || remoteStreamerIds.length <= 1)
-                            ? "w-screen h-[100dvh] object-contain sm:object-fill"
+                          isFullscreen && (isFocused || watchedRemoteIds.length <= 1)
+                            ? "h-full w-full object-contain"
                             : isFocused
-                            ? "block max-h-[60vh] w-full object-contain"
-                            : "block h-48 sm:h-56 w-full object-contain"
+                            ? "block max-h-[60vh] w-auto max-w-full object-contain"
+                            : "block h-48 sm:h-56 w-auto max-w-full object-contain"
                         }
                       />
 
                       <div
                         onClick={(e) => e.stopPropagation()}
-                        className={`absolute right-2 top-2 z-10 flex items-center gap-1 transition-opacity duration-300 ${
-                          isStreamUiIdle
-                            ? "opacity-0 pointer-events-none"
-                            : "opacity-100"
+                        className={`absolute right-2 top-2 z-10 flex items-center gap-1 transition-opacity duration-200 ${
+                          isFullscreen
+                            ? isStreamUiIdle
+                              ? "opacity-0 pointer-events-none"
+                              : "opacity-100"
+                            : "opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto"
                         }`}
                       >
                         <button
@@ -2599,7 +2640,7 @@ export function VoiceCallPanel() {
                             {streamMuted ? "0%" : `%${streamVolume}`}
                           </span>
                         </button>
-                        {remoteStreamerIds.length > 1 && (
+                        {watchedRemoteIds.length > 1 && (
                           <button
                             type="button"
                             onClick={() =>
@@ -2607,7 +2648,7 @@ export function VoiceCallPanel() {
                             }
                             className="rounded-lg bg-black/75 px-2 py-1 text-[10px] font-medium text-white hover:bg-emerald-600"
                           >
-                            {isFocused ? "Izgara" : "Büyüt"}
+                            {isFocused ? "Küçült" : "Büyüt"}
                           </button>
                         )}
                         <button
@@ -2647,17 +2688,23 @@ export function VoiceCallPanel() {
                         </button>
                         <button
                           type="button"
-                          title="Yayını İzlemeyi Bırak"
+                          title="İzlemeyi Bırak"
                           onClick={() => {
                             if (document.fullscreenElement) {
                               document.exitFullscreen().catch(() => {});
                             }
-                            setIsWatchingRemoteStream(false);
+                            setWatchedRemoteIds((prev) =>
+                              prev.filter((id) => id !== sid)
+                            );
+                            setWatchedStreamerId((prev) =>
+                              prev === sid ? null : prev
+                            );
                             setStreamCtxMenu(null);
                           }}
-                          className="rounded-lg bg-rose-600/85 p-1 text-white hover:bg-rose-500"
+                          className="flex items-center gap-1 rounded-lg bg-rose-600/90 px-2 py-1 text-[10px] font-medium text-white hover:bg-rose-500"
                         >
-                          <X className="h-3.5 w-3.5" />
+                          <X className="h-3 w-3" />
+                          <span>İzlemeyi Bırak</span>
                         </button>
                       </div>
                     </div>
@@ -2665,34 +2712,55 @@ export function VoiceCallPanel() {
                 }
               )}
 
-            {isScreenSharing && (
-              <div className="relative overflow-hidden rounded-xl border border-indigo-500/40 bg-black">
-                <div
-                  className={`absolute left-2 top-2 z-10 rounded-lg bg-indigo-600/90 px-2 py-0.5 text-[10px] font-semibold text-white transition-opacity duration-300 ${
-                    isStreamUiIdle ? "opacity-0 pointer-events-none" : "opacity-100"
-                  }`}
-                >
-                  Senin Yayının
+            {isScreenSharing &&
+              (!isWatchingLocalStream ? (
+                <div className="flex h-36 w-64 sm:w-72 flex-col items-center justify-center gap-2.5 rounded-xl border border-indigo-500/40 bg-[#0B1012]/90 p-4 text-center">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-indigo-300">
+                    <span className="h-2 w-2 rounded-full bg-indigo-400 animate-pulse" />
+                    <span>Senin Yayının · Yayındasın</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setIsWatchingLocalStream(true)}
+                    className="flex items-center gap-1.5 rounded-lg bg-indigo-500 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-400"
+                  >
+                    <Monitor className="h-3.5 w-3.5" />
+                    <span>İzlemeye Başla</span>
+                  </button>
                 </div>
-                <video
-                  ref={(el) => {
-                    localScreenPreviewRef.current = el;
-                    if (
-                      el &&
-                      screenStreamRef.current &&
-                      el.srcObject !== screenStreamRef.current
-                    ) {
-                      el.srcObject = screenStreamRef.current;
-                      el.play().catch(() => {});
-                    }
-                  }}
-                  autoPlay
-                  muted
-                  playsInline
-                  className="block h-48 sm:h-56 w-full object-contain"
-                />
-              </div>
-            )}
+              ) : (
+                <div className="group relative w-fit max-w-full overflow-hidden rounded-xl border border-indigo-500/40 bg-black">
+                  <div className="absolute left-2 top-2 z-10 rounded-lg bg-indigo-600/90 px-2 py-0.5 text-[10px] font-semibold text-white opacity-0 pointer-events-none transition-opacity duration-200 group-hover:opacity-100 group-hover:pointer-events-auto">
+                    Senin Yayının
+                  </div>
+                  <button
+                    type="button"
+                    title="İzlemeyi Bırak"
+                    onClick={() => setIsWatchingLocalStream(false)}
+                    className="absolute right-2 top-2 z-10 flex items-center gap-1 rounded-lg bg-rose-600/90 px-2 py-1 text-[10px] font-medium text-white opacity-0 pointer-events-none transition-opacity duration-200 hover:bg-rose-500 group-hover:opacity-100 group-hover:pointer-events-auto"
+                  >
+                    <X className="h-3 w-3" />
+                    <span>İzlemeyi Bırak</span>
+                  </button>
+                  <video
+                    ref={(el) => {
+                      localScreenPreviewRef.current = el;
+                      if (
+                        el &&
+                        screenStreamRef.current &&
+                        el.srcObject !== screenStreamRef.current
+                      ) {
+                        el.srcObject = screenStreamRef.current;
+                        el.play().catch(() => {});
+                      }
+                    }}
+                    autoPlay
+                    muted
+                    playsInline
+                    className="block h-48 sm:h-56 w-auto max-w-full object-contain"
+                  />
+                </div>
+              ))}
           </div>
 
           {streamCtxMenu && (
@@ -2750,7 +2818,6 @@ export function VoiceCallPanel() {
                 <button
                   type="button"
                   onClick={() => {
-                    setIsWatchingRemoteStream(false);
                     setStreamCtxMenu(null);
                   }}
                   className="rounded-lg bg-rose-500/20 px-2.5 py-1.5 text-[11px] font-medium text-rose-300 hover:bg-rose-500/30"
@@ -2761,14 +2828,13 @@ export function VoiceCallPanel() {
             </div>
           )}
 
-          {/* Tam Ekranda ve Normalde Yayının Altında Sesteki Kişiler (Fare hareketsizken gizlenir) */}
-          <div
-            className={`${
-              isFullscreen ? "absolute bottom-0 left-0 right-0" : ""
-            } flex flex-wrap items-center justify-between gap-2 border-t border-white/10 bg-[#0B1012]/90 px-3 py-2 transition-opacity duration-300 ${
-              isStreamUiIdle ? "opacity-0 pointer-events-none hidden" : "opacity-100"
-            }`}
-          >
+          {/* Sadece Tam Ekranda Yayının Altında Sesteki Kişiler (Fare hareketsizken gizlenir) */}
+          {isFullscreen && (
+            <div
+              className={`absolute bottom-0 left-0 right-0 flex flex-wrap items-center justify-between gap-2 border-t border-white/10 bg-[#0B1012]/90 px-3 py-2 transition-opacity duration-300 ${
+                isStreamUiIdle ? "opacity-0 pointer-events-none" : "opacity-100"
+              }`}
+            >
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-[10px] font-semibold uppercase tracking-wider text-emerald-400">
                 Seste:
@@ -2846,6 +2912,7 @@ export function VoiceCallPanel() {
               </button>
             </div>
           </div>
+          )}
         </div>
       )}
 
