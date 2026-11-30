@@ -1,6 +1,5 @@
 import type {
   GtcrnWorkletNode as GtcrnWorkletNodeType,
-  NoiseGateWorkletNode as NoiseGateWorkletNodeType,
   RnnoiseWorkletNode as RnnoiseWorkletNodeType,
 } from "@sapphi-red/web-noise-suppressor";
 
@@ -72,23 +71,30 @@ export async function createDenoisedMicPipeline(
   const src = ctx.createMediaStreamSource(rawStream);
   const highpass = ctx.createBiquadFilter();
   highpass.type = "highpass";
-  highpass.frequency.value = initialMode === "AGGRESSIVE" ? 110 : 85;
+  highpass.frequency.value = initialMode === "AGGRESSIVE" ? 110 : 80;
   highpass.Q.value = 0.7;
 
-  // Konuşma netliğini koruyup klavye/tiz cızırtıyı yumuşatan hafif lowpass
   const lowpass = ctx.createBiquadFilter();
   lowpass.type = "lowpass";
   lowpass.frequency.value = initialMode === "AGGRESSIVE" ? 6500 : 10000;
   lowpass.Q.value = 0.7;
+
+  // Ses seviyesini dengeleyen kompresör (NoiseGate yok — ses asla kesilmez)
+  const compressor = ctx.createDynamicsCompressor();
+  compressor.threshold.value = -26;
+  compressor.knee.value = 24;
+  compressor.ratio.value = 3;
+  compressor.attack.value = 0.005;
+  compressor.release.value = 0.18;
+
+  const makeupGain = ctx.createGain();
+  makeupGain.gain.value = 1.35;
 
   const dryGain = ctx.createGain();
   const wetGain = ctx.createGain();
   const dest = ctx.createMediaStreamDestination();
 
   let denoiserNode: GtcrnWorkletNodeType | RnnoiseWorkletNodeType | null = null;
-  let gateAggressive: NoiseGateWorkletNodeType | null = null;
-  let gateNormal: NoiseGateWorkletNodeType | null = null;
-  let activeGate: NoiseGateWorkletNodeType | null = null;
 
   try {
     const mod = await import("@sapphi-red/web-noise-suppressor");
@@ -96,55 +102,42 @@ export async function createDenoisedMicPipeline(
       const [wasmBinary] = await Promise.all([
         getGtcrnWasm(),
         ctx.audioWorklet.addModule("/worklets/gtcrn/workletProcessor.js"),
-        ctx.audioWorklet.addModule("/worklets/noiseGate/workletProcessor.js"),
       ]);
       denoiserNode = new mod.GtcrnWorkletNode(ctx, {
-        maxChannels: 1,
+        maxChannels: 2,
         wasmBinary,
       });
     } catch {
       const [wasmBinary] = await Promise.all([
         getRnnoiseWasm(),
         ctx.audioWorklet.addModule("/worklets/rnnoise/workletProcessor.js"),
-        ctx.audioWorklet.addModule("/worklets/noiseGate/workletProcessor.js"),
       ]);
       denoiserNode = new mod.RnnoiseWorkletNode(ctx, {
-        maxChannels: 1,
+        maxChannels: 2,
         wasmBinary,
       });
     }
 
-    // İnsan sesini kesmeyen eşikler (-50dB / -60dB)
-    gateAggressive = new mod.NoiseGateWorkletNode(ctx, {
-      openThreshold: -50,
-      closeThreshold: -56,
-      holdMs: 240,
-      maxChannels: 1,
-    });
-    gateNormal = new mod.NoiseGateWorkletNode(ctx, {
-      openThreshold: -60,
-      closeThreshold: -66,
-      holdMs: 320,
-      maxChannels: 1,
-    });
-
-    src.connect(highpass);
     src.connect(dryGain);
     dryGain.connect(dest);
 
+    src.connect(highpass);
     highpass.connect(lowpass);
     lowpass.connect(denoiserNode);
-    activeGate = initialMode === "AGGRESSIVE" ? gateAggressive : gateNormal;
-    denoiserNode.connect(activeGate);
-    activeGate.connect(wetGain);
+    denoiserNode.connect(compressor);
+    compressor.connect(makeupGain);
+    makeupGain.connect(wetGain);
     wetGain.connect(dest);
   } catch {
-    src.connect(highpass);
-    highpass.connect(lowpass);
-    lowpass.connect(wetGain);
-    wetGain.connect(dest);
     src.connect(dryGain);
     dryGain.connect(dest);
+
+    src.connect(highpass);
+    highpass.connect(lowpass);
+    lowpass.connect(compressor);
+    compressor.connect(makeupGain);
+    makeupGain.connect(wetGain);
+    wetGain.connect(dest);
   }
 
   const applyMode = (mode: NoiseSuppressionMode) => {
@@ -153,7 +146,7 @@ export async function createDenoisedMicPipeline(
       wetGain.gain.setTargetAtTime(0, ctx.currentTime, 0.02);
     } else {
       highpass.frequency.setTargetAtTime(
-        mode === "AGGRESSIVE" ? 110 : 85,
+        mode === "AGGRESSIVE" ? 110 : 80,
         ctx.currentTime,
         0.02
       );
@@ -162,20 +155,6 @@ export async function createDenoisedMicPipeline(
         ctx.currentTime,
         0.02
       );
-      if (denoiserNode && gateAggressive && gateNormal) {
-        const nextGate = mode === "AGGRESSIVE" ? gateAggressive : gateNormal;
-        if (activeGate !== nextGate) {
-          try {
-            denoiserNode.disconnect();
-            activeGate?.disconnect();
-          } catch {
-            // ignore
-          }
-          activeGate = nextGate;
-          denoiserNode.connect(activeGate);
-          activeGate.connect(wetGain);
-        }
-      }
       dryGain.gain.setTargetAtTime(0, ctx.currentTime, 0.02);
       wetGain.gain.setTargetAtTime(1, ctx.currentTime, 0.02);
     }

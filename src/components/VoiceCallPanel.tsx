@@ -810,13 +810,6 @@ export function VoiceCallPanel() {
   useEffect(() => {
     setIsNoiseSuppression(noiseSuppressionMode !== "OFF");
     micProcessorRef.current?.setMode(noiseSuppressionMode);
-    rawMicStreamRef.current?.getAudioTracks().forEach((t) => {
-      t.applyConstraints({
-        echoCancellation: true,
-        noiseSuppression: noiseSuppressionMode !== "OFF",
-        autoGainControl: true,
-      }).catch(() => {});
-    });
   }, [noiseSuppressionMode]);
 
   const ensureLocalMic = async (forceRefresh = false): Promise<MediaStream | null> => {
