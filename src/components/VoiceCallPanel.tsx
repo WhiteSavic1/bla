@@ -19,6 +19,10 @@ import {
 import { useApp } from "@/context/AppContext";
 import { callSfx, startRing } from "@/lib/callSounds";
 import { AudioDeviceSelector } from "@/components/AudioDeviceSelector";
+import {
+  createDenoisedMicPipeline,
+  DenoisedMicHandle,
+} from "@/lib/rnnoisePipeline";
 
 interface CallParticipant {
   id: string;
@@ -126,6 +130,8 @@ export function VoiceCallPanel() {
     globalTrack,
     audioInputDeviceId,
     audioOutputDeviceId,
+    noiseSuppressionMode,
+    setNoiseSuppressionMode,
     communityRooms,
   } = useApp();
   const callApi = `${apiBaseUrl}/api/call`;
@@ -242,11 +248,7 @@ export function VoiceCallPanel() {
   const peersRef = useRef<Map<string, PeerEntry>>(new Map());
   const localStreamRef = useRef<MediaStream | null>(null);
   const rawMicStreamRef = useRef<MediaStream | null>(null);
-  const micProcessorRef = useRef<{
-    ctx: AudioContext;
-    intervalId: ReturnType<typeof setInterval>;
-    gateGain: GainNode;
-  } | null>(null);
+  const micProcessorRef = useRef<DenoisedMicHandle | null>(null);
   const screenStreamRef = useRef<MediaStream | null>(null);
   const screenAudioProcessorRef = useRef<{
     ctx: AudioContext;
@@ -500,8 +502,7 @@ export function VoiceCallPanel() {
       }).catch(() => {});
     }
     if (micProcessorRef.current) {
-      clearInterval(micProcessorRef.current.intervalId);
-      micProcessorRef.current.ctx.close().catch(() => {});
+      micProcessorRef.current.destroy();
       micProcessorRef.current = null;
     }
     if (rawMicStreamRef.current) {
@@ -777,8 +778,7 @@ export function VoiceCallPanel() {
       const oldRaw = rawMicStreamRef.current;
       const oldProc = micProcessorRef.current;
       if (oldProc) {
-        clearInterval(oldProc.intervalId);
-        oldProc.ctx.close().catch(() => {});
+        oldProc.destroy();
         micProcessorRef.current = null;
       }
       oldRaw?.getTracks().forEach((t) => t.stop());
@@ -804,6 +804,21 @@ export function VoiceCallPanel() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [audioInputDeviceId]);
 
+  const noiseSuppressionModeRef = useRef(noiseSuppressionMode);
+  noiseSuppressionModeRef.current = noiseSuppressionMode;
+
+  useEffect(() => {
+    setIsNoiseSuppression(noiseSuppressionMode !== "OFF");
+    micProcessorRef.current?.setMode(noiseSuppressionMode);
+    rawMicStreamRef.current?.getAudioTracks().forEach((t) => {
+      t.applyConstraints({
+        echoCancellation: true,
+        noiseSuppression: noiseSuppressionMode !== "OFF",
+        autoGainControl: true,
+      }).catch(() => {});
+    });
+  }, [noiseSuppressionMode]);
+
   const ensureLocalMic = async (forceRefresh = false): Promise<MediaStream | null> => {
     if (!forceRefresh && localStreamRef.current) return localStreamRef.current;
     try {
@@ -814,7 +829,7 @@ export function VoiceCallPanel() {
           audio: {
             ...(targetDeviceId ? { deviceId: { exact: targetDeviceId } } : {}),
             echoCancellation: true,
-            noiseSuppression: true,
+            noiseSuppression: noiseSuppressionModeRef.current !== "OFF",
             autoGainControl: true,
             voiceIsolation: true,
           } as MediaTrackConstraints,
@@ -824,7 +839,7 @@ export function VoiceCallPanel() {
         rawStream = await navigator.mediaDevices.getUserMedia({
           audio: {
             echoCancellation: true,
-            noiseSuppression: true,
+            noiseSuppression: noiseSuppressionModeRef.current !== "OFF",
             autoGainControl: true,
           },
           video: false,
@@ -832,102 +847,13 @@ export function VoiceCallPanel() {
       }
       rawMicStreamRef.current = rawStream;
       try {
-        const Ctor =
-          window.AudioContext ||
-          (window as unknown as { webkitAudioContext?: typeof AudioContext })
-            .webkitAudioContext;
-        if (Ctor) {
-          const ctx = new Ctor();
-          if (ctx.state === "suspended") {
-            await ctx.resume().catch(() => {});
-          }
-          if ((ctx.state as string) !== "running") {
-            ctx.close().catch(() => {});
-            localStreamRef.current = rawStream;
-            return rawStream;
-          }
-          const src = ctx.createMediaStreamSource(rawStream);
-          const highpass = ctx.createBiquadFilter();
-          highpass.type = "highpass";
-          highpass.frequency.value = 120;
-          highpass.Q.value = 0.8;
-          const lowpass = ctx.createBiquadFilter();
-          lowpass.type = "lowpass";
-          lowpass.frequency.value = 4800;
-          lowpass.Q.value = 0.7;
-          const compressor = ctx.createDynamicsCompressor();
-          compressor.threshold.value = -20;
-          compressor.knee.value = 18;
-          compressor.ratio.value = 3;
-          compressor.attack.value = 0.008;
-          compressor.release.value = 0.15;
-          const analyser = ctx.createAnalyser();
-          analyser.fftSize = 512;
-          analyser.smoothingTimeConstant = 0.25;
-          const gateGain = ctx.createGain();
-          gateGain.gain.value = 0.001;
-          const dest = ctx.createMediaStreamDestination();
-
-          // Filtre -> Analizör & Kapı -> Kompresör (statik cızırtıyı yükseltmemek için kapı kompresörden önce)
-          src.connect(highpass);
-          highpass.connect(lowpass);
-          lowpass.connect(analyser);
-          lowpass.connect(gateGain);
-          gateGain.connect(compressor);
-          compressor.connect(dest);
-
-          const freqData = new Uint8Array(analyser.frequencyBinCount);
-          let lastVoiceAt = 0;
-          let noiseFloor = 14;
-          let speechFrames = 0;
-          let gateOpen = false;
-          const intervalId = setInterval(() => {
-            if (!isNoiseSuppressionRef.current) {
-              lowpass.frequency.setTargetAtTime(12000, ctx.currentTime, 0.03);
-              gateGain.gain.setTargetAtTime(1, ctx.currentTime, 0.02);
-              gateOpen = true;
-              return;
-            }
-            lowpass.frequency.setTargetAtTime(4800, ctx.currentTime, 0.03);
-            analyser.getByteFrequencyData(freqData);
-            let voiceSum = 0;
-            for (let i = 2; i <= 34; i++) voiceSum += freqData[i];
-            const voiceAvg = voiceSum / 33;
-
-            let highSum = 0;
-            for (let i = 37; i <= 85; i++) highSum += freqData[i];
-            const highAvg = highSum / 49;
-
-            const isSpeechLike =
-              voiceAvg > Math.max(18, noiseFloor * 1.85) &&
-              voiceAvg >= highAvg * 0.85;
-
-            const now = Date.now();
-            if (isSpeechLike) {
-              speechFrames += 1;
-              // Tek karelik (~20ms) klavye tıkırtısını atla, 2+ kare (~40ms) konuşmada aç
-              if (speechFrames >= 2 || gateOpen) {
-                lastVoiceAt = now;
-                gateOpen = true;
-                gateGain.gain.setTargetAtTime(1, ctx.currentTime, 0.012);
-              }
-            } else {
-              speechFrames = 0;
-              // Sessiz anlarda arka plan cızırtı tabanını uyarlamalı olarak öğren
-              if (!gateOpen) {
-                noiseFloor = noiseFloor * 0.96 + Math.min(voiceAvg, 38) * 0.04;
-              }
-              if (now - lastVoiceAt > 220) {
-                gateOpen = false;
-                gateGain.gain.setTargetAtTime(0.001, ctx.currentTime, 0.045);
-              }
-            }
-          }, 20);
-
-          micProcessorRef.current = { ctx, intervalId, gateGain };
-          localStreamRef.current = dest.stream;
-          return dest.stream;
-        }
+        const handle = await createDenoisedMicPipeline(
+          rawStream,
+          noiseSuppressionModeRef.current
+        );
+        micProcessorRef.current = handle;
+        localStreamRef.current = handle.stream;
+        return handle.stream;
       } catch {
         // fallback to rawStream
       }
@@ -2245,34 +2171,38 @@ export function VoiceCallPanel() {
             <button
               type="button"
               onClick={() => {
-                const next = !isNoiseSuppression;
-                setIsNoiseSuppression(next);
-                rawMicStreamRef.current?.getAudioTracks().forEach((t) => {
-                  t.applyConstraints({
-                    echoCancellation: true,
-                    noiseSuppression: next,
-                    autoGainControl: true,
-                  }).catch(() => {});
-                });
+                const next =
+                  noiseSuppressionMode === "AGGRESSIVE"
+                    ? "NORMAL"
+                    : noiseSuppressionMode === "NORMAL"
+                    ? "OFF"
+                    : "AGGRESSIVE";
+                setNoiseSuppressionMode(next);
                 showToast(
-                  next
-                    ? "Mikrofon gürültü engelleme açıldı."
-                    : "Mikrofon gürültü engelleme kapatıldı."
+                  next === "AGGRESSIVE"
+                    ? "Gürültü engelleme: Agresif (RNNoise + Klavye Kesici)"
+                    : next === "NORMAL"
+                    ? "Gürültü engelleme: Normal (RNNoise)"
+                    : "Gürültü engelleme kapatıldı."
                 );
               }}
-              title={
-                isNoiseSuppression
-                  ? "Gürültü Engelleme Açık"
-                  : "Gürültü Engelleme Kapalı"
-              }
+              title="Gürültü Engelleme Modu (Agresif / Normal / Kapalı)"
               className={`flex items-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-medium transition ${
-                isNoiseSuppression
-                  ? "bg-emerald-500/20 text-emerald-200 border border-emerald-500/30"
+                noiseSuppressionMode === "AGGRESSIVE"
+                  ? "bg-emerald-500/25 text-emerald-200 border border-emerald-500/40"
+                  : noiseSuppressionMode === "NORMAL"
+                  ? "bg-indigo-500/20 text-indigo-200 border border-indigo-500/30"
                   : "bg-white/10 text-gray-400 hover:bg-white/20"
               }`}
             >
               <ShieldCheck className="h-3.5 w-3.5" />
-              <span className="hidden lg:inline">Gürültü Eng.</span>
+              <span className="hidden lg:inline">
+                {noiseSuppressionMode === "AGGRESSIVE"
+                  ? "Gürültü: Agresif"
+                  : noiseSuppressionMode === "NORMAL"
+                  ? "Gürültü: Normal"
+                  : "Gürültü: Kapalı"}
+              </span>
             </button>
 
             <AudioDeviceSelector compact />

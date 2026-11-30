@@ -419,6 +419,8 @@ interface AppContextValue {
   setAudioInputDeviceId: (id: string) => void;
   audioOutputDeviceId: string;
   setAudioOutputDeviceId: (id: string) => void;
+  noiseSuppressionMode: "AGGRESSIVE" | "NORMAL" | "OFF";
+  setNoiseSuppressionMode: (mode: "AGGRESSIVE" | "NORMAL" | "OFF") => void;
   roomAutoRadio: boolean;
   setRoomAutoRadio: (v: boolean) => void;
   roomRecommendedTracks: TrackInfo[];
@@ -610,6 +612,30 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setAudioOutputDeviceIdState(id);
     try {
       localStorage.setItem("satir_arasi_audio_output_v1", id);
+    } catch {
+      // ignore
+    }
+  };
+
+  const [noiseSuppressionMode, setNoiseSuppressionModeState] = useState<
+    "AGGRESSIVE" | "NORMAL" | "OFF"
+  >(() => {
+    if (typeof window === "undefined") return "AGGRESSIVE";
+    try {
+      const saved = localStorage.getItem("satir_arasi_noise_mode_v1");
+      if (saved === "AGGRESSIVE" || saved === "NORMAL" || saved === "OFF") {
+        return saved;
+      }
+    } catch {
+      // ignore
+    }
+    return "AGGRESSIVE";
+  });
+
+  const setNoiseSuppressionMode = (mode: "AGGRESSIVE" | "NORMAL" | "OFF") => {
+    setNoiseSuppressionModeState(mode);
+    try {
+      localStorage.setItem("satir_arasi_noise_mode_v1", mode);
     } catch {
       // ignore
     }
@@ -5801,6 +5827,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setAudioInputDeviceId,
         audioOutputDeviceId,
         setAudioOutputDeviceId,
+        noiseSuppressionMode,
+        setNoiseSuppressionMode,
         roomAutoRadio,
         setRoomAutoRadio,
         roomRecommendedTracks,

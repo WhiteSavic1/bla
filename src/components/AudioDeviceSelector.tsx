@@ -1,8 +1,20 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Headphones, Mic, RefreshCw, SlidersHorizontal, Volume2, X } from "lucide-react";
+import {
+  Headphones,
+  Mic,
+  RefreshCw,
+  ShieldCheck,
+  SlidersHorizontal,
+  Volume2,
+  X,
+} from "lucide-react";
 import { useApp } from "@/context/AppContext";
+import {
+  createDenoisedMicPipeline,
+  DenoisedMicHandle,
+} from "@/lib/rnnoisePipeline";
 
 interface AudioDeviceSelectorProps {
   compact?: boolean;
@@ -18,6 +30,8 @@ export function AudioDeviceSelector({
     setAudioInputDeviceId,
     audioOutputDeviceId,
     setAudioOutputDeviceId,
+    noiseSuppressionMode,
+    setNoiseSuppressionMode,
     showToast,
   } = useApp();
 
@@ -26,31 +40,104 @@ export function AudioDeviceSelector({
   const [outputs, setOutputs] = useState<MediaDeviceInfo[]>([]);
   const [loading, setLoading] = useState(false);
   const [sinkSupported, setSinkSupported] = useState(true);
+  const [testingMic, setTestingMic] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const testAudioRef = useRef<HTMLAudioElement | null>(null);
+  const testRawStreamRef = useRef<MediaStream | null>(null);
+  const testHandleRef = useRef<DenoisedMicHandle | null>(null);
 
-  const loadDevices = useCallback(async (requestPermission = false) => {
-    if (typeof navigator === "undefined" || !navigator.mediaDevices?.enumerateDevices) {
+  const stopMicTest = useCallback(() => {
+    if (testHandleRef.current) {
+      testHandleRef.current.destroy();
+      testHandleRef.current = null;
+    }
+    if (testRawStreamRef.current) {
+      testRawStreamRef.current.getTracks().forEach((t) => t.stop());
+      testRawStreamRef.current = null;
+    }
+    if (testAudioRef.current) {
+      testAudioRef.current.srcObject = null;
+    }
+    setTestingMic(false);
+  }, []);
+
+  const toggleMicTest = async () => {
+    if (testingMic) {
+      stopMicTest();
       return;
     }
-    setLoading(true);
     try {
-      if (requestPermission && navigator.mediaDevices.getUserMedia) {
-        try {
-          const tmp = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-          tmp.getTracks().forEach((t) => t.stop());
-        } catch {
-          showToast("Mikrofon izni verilmediği için cihaz isimleri gizli olabilir.");
+      const raw = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          ...(audioInputDeviceId ? { deviceId: { exact: audioInputDeviceId } } : {}),
+          echoCancellation: true,
+          noiseSuppression: noiseSuppressionMode !== "OFF",
+          autoGainControl: true,
+        },
+        video: false,
+      });
+      testRawStreamRef.current = raw;
+      const handle = await createDenoisedMicPipeline(raw, noiseSuppressionMode);
+      testHandleRef.current = handle;
+      if (testAudioRef.current) {
+        testAudioRef.current.srcObject = handle.stream;
+        const sinkEl = testAudioRef.current as HTMLAudioElement & {
+          setSinkId?: (id: string) => Promise<void>;
+        };
+        if (typeof sinkEl.setSinkId === "function" && audioOutputDeviceId) {
+          sinkEl.setSinkId(audioOutputDeviceId).catch(() => {});
         }
+        await testAudioRef.current.play().catch(() => {});
       }
-      const list = await navigator.mediaDevices.enumerateDevices();
-      setInputs(list.filter((d) => d.kind === "audioinput"));
-      setOutputs(list.filter((d) => d.kind === "audiooutput"));
+      setTestingMic(true);
     } catch {
-      // ignore
-    } finally {
-      setLoading(false);
+      stopMicTest();
+      showToast("Mikrofon testi başlatılamadı.");
     }
-  }, [showToast]);
+  };
+
+  useEffect(() => {
+    testHandleRef.current?.setMode(noiseSuppressionMode);
+  }, [noiseSuppressionMode]);
+
+  useEffect(() => {
+    return () => stopMicTest();
+  }, [stopMicTest]);
+
+  const loadDevices = useCallback(
+    async (requestPermission = false) => {
+      if (
+        typeof navigator === "undefined" ||
+        !navigator.mediaDevices?.enumerateDevices
+      ) {
+        return;
+      }
+      setLoading(true);
+      try {
+        if (requestPermission && navigator.mediaDevices.getUserMedia) {
+          try {
+            const tmp = await navigator.mediaDevices.getUserMedia({
+              audio: true,
+              video: false,
+            });
+            tmp.getTracks().forEach((t) => t.stop());
+          } catch {
+            showToast(
+              "Mikrofon izni verilmediği için cihaz isimleri gizli olabilir."
+            );
+          }
+        }
+        const list = await navigator.mediaDevices.enumerateDevices();
+        setInputs(list.filter((d) => d.kind === "audioinput"));
+        setOutputs(list.filter((d) => d.kind === "audiooutput"));
+      } catch {
+        // ignore
+      } finally {
+        setLoading(false);
+      }
+    },
+    [showToast]
+  );
 
   useEffect(() => {
     if (typeof document !== "undefined") {
@@ -72,22 +159,29 @@ export function AudioDeviceSelector({
 
   useEffect(() => {
     if (!open) return;
-    const missingIds = [...inputs, ...outputs].some((d) => !d.deviceId || !d.label);
+    const missingIds = [...inputs, ...outputs].some(
+      (d) => !d.deviceId || !d.label
+    );
     loadDevices(missingIds);
     const onDocClick = (e: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+      if (
+        containerRef.current &&
+        !containerRef.current.contains(e.target as Node)
+      ) {
         setOpen(false);
       }
     };
     document.addEventListener("mousedown", onDocClick);
     return () => document.removeEventListener("mousedown", onDocClick);
-  }, [open, loadDevices]);
+  }, [open, loadDevices, inputs, outputs]);
 
-  const hasUnnamedDevices =
-    [...inputs, ...outputs].some((d) => d.deviceId && !d.label);
+  const hasUnnamedDevices = [...inputs, ...outputs].some(
+    (d) => d.deviceId && !d.label
+  );
 
   return (
     <div ref={containerRef} className="relative">
+      <audio ref={testAudioRef} autoPlay playsInline className="hidden" />
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
@@ -103,18 +197,20 @@ export function AudioDeviceSelector({
         }`}
       >
         <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
-        <span className={compact ? "hidden sm:inline" : "inline"}>Ses Aygıtları</span>
+        <span className={compact ? "hidden sm:inline" : "inline"}>
+          Ses Aygıtları
+        </span>
       </button>
 
       {open && (
         <div
-          className={`absolute top-full mt-2 z-50 w-72 rounded-xl border border-white/15 bg-[#12161D] p-3 shadow-2xl space-y-3 ${
+          className={`absolute top-full mt-2 z-50 w-76 rounded-xl border border-white/15 bg-[#12161D] p-3 shadow-2xl space-y-3 ${
             align === "left" ? "left-0" : "right-0"
           }`}
         >
           <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-2">
             <span className="text-xs font-semibold text-white">
-              Ses Giriş & Çıkış Aygıtları
+              Ses Giriş, Çıkış &amp; Gürültü Ayarları
             </span>
             <div className="flex items-center gap-1">
               <button
@@ -124,7 +220,9 @@ export function AudioDeviceSelector({
                 title="Cihazları Yenile / İzin Al"
                 className="rounded-md p-1 text-gray-400 hover:bg-white/10 hover:text-white disabled:opacity-40"
               >
-                <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`}
+                />
               </button>
               <button
                 type="button"
@@ -191,18 +289,60 @@ export function AudioDeviceSelector({
                 </option>
               ))}
             </select>
-            {!sinkSupported ? (
+            {!sinkSupported && (
               <p className="text-[10px] text-amber-300">
                 Tarayıcın çıkış aygıtı değiştirmeyi (setSinkId) desteklemiyor.
               </p>
-            ) : (
-              <p className="flex items-start gap-1 text-[10px] leading-snug text-gray-400">
-                <Volume2 className="h-3 w-3 shrink-0 mt-0.5 text-gray-500" />
-                <span>
-                  Sesli arama ve önizleme sesleri seçili çıkışa gider. YouTube oynatıcıları tarayıcı gereği sistem varsayılanını kullanır.
-                </span>
-              </p>
             )}
+          </div>
+
+          {/* RNNoise Gürültü Engelleme Seviyesi + Mikrofon Testi */}
+          <div className="space-y-1.5 border-t border-white/10 pt-2">
+            <div className="flex items-center gap-1.5 text-[11px] font-medium text-gray-300">
+              <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+              <span>AI Gürültü Engelleme (RNNoise)</span>
+            </div>
+            <div className="grid grid-cols-3 gap-1">
+              {(
+                [
+                  { id: "AGGRESSIVE", label: "Agresif" },
+                  { id: "NORMAL", label: "Normal" },
+                  { id: "OFF", label: "Kapalı" },
+                ] as const
+              ).map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => setNoiseSuppressionMode(m.id)}
+                  className={`rounded-lg py-1 text-[10px] font-semibold transition ${
+                    noiseSuppressionMode === m.id
+                      ? "bg-emerald-500 text-black"
+                      : "bg-white/10 text-gray-300 hover:bg-white/20"
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={toggleMicTest}
+              className={`w-full rounded-lg py-1.5 text-[11px] font-semibold transition ${
+                testingMic
+                  ? "bg-rose-500/25 text-rose-200 border border-rose-500/40"
+                  : "bg-indigo-600/80 text-white hover:bg-indigo-500"
+              }`}
+            >
+              {testingMic
+                ? "Mikrofon Testini Durdur"
+                : "Mikrofonu Test Et (Kendini Dinle)"}
+            </button>
+            <p className="flex items-start gap-1 text-[10px] leading-snug text-gray-400">
+              <Volume2 className="h-3 w-3 shrink-0 mt-0.5 text-gray-500" />
+              <span>
+                YouTube oynatıcıları tarayıcı gereği sistem varsayılan çıkışını kullanır.
+              </span>
+            </p>
           </div>
         </div>
       )}
