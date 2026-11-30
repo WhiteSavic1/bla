@@ -816,7 +816,8 @@ export function VoiceCallPanel() {
             echoCancellation: true,
             noiseSuppression: true,
             autoGainControl: true,
-          },
+            voiceIsolation: true,
+          } as MediaTrackConstraints,
           video: false,
         });
       } catch {
@@ -848,49 +849,80 @@ export function VoiceCallPanel() {
           const src = ctx.createMediaStreamSource(rawStream);
           const highpass = ctx.createBiquadFilter();
           highpass.type = "highpass";
-          highpass.frequency.value = 100;
+          highpass.frequency.value = 120;
+          highpass.Q.value = 0.8;
           const lowpass = ctx.createBiquadFilter();
           lowpass.type = "lowpass";
-          lowpass.frequency.value = 7500;
+          lowpass.frequency.value = 4800;
+          lowpass.Q.value = 0.7;
           const compressor = ctx.createDynamicsCompressor();
-          compressor.threshold.value = -24;
-          compressor.knee.value = 20;
-          compressor.ratio.value = 4;
+          compressor.threshold.value = -20;
+          compressor.knee.value = 18;
+          compressor.ratio.value = 3;
+          compressor.attack.value = 0.008;
+          compressor.release.value = 0.15;
           const analyser = ctx.createAnalyser();
           analyser.fftSize = 512;
+          analyser.smoothingTimeConstant = 0.25;
           const gateGain = ctx.createGain();
-          gateGain.gain.value = 1;
+          gateGain.gain.value = 0.001;
           const dest = ctx.createMediaStreamDestination();
 
+          // Filtre -> Analizör & Kapı -> Kompresör (statik cızırtıyı yükseltmemek için kapı kompresörden önce)
           src.connect(highpass);
           highpass.connect(lowpass);
-          lowpass.connect(compressor);
-          compressor.connect(analyser);
-          compressor.connect(gateGain);
-          gateGain.connect(dest);
+          lowpass.connect(analyser);
+          lowpass.connect(gateGain);
+          gateGain.connect(compressor);
+          compressor.connect(dest);
 
-          const data = new Uint8Array(analyser.frequencyBinCount);
-          let lastVoiceAt = Date.now();
+          const freqData = new Uint8Array(analyser.frequencyBinCount);
+          let lastVoiceAt = 0;
+          let noiseFloor = 14;
+          let speechFrames = 0;
+          let gateOpen = false;
           const intervalId = setInterval(() => {
             if (!isNoiseSuppressionRef.current) {
+              lowpass.frequency.setTargetAtTime(12000, ctx.currentTime, 0.03);
               gateGain.gain.setTargetAtTime(1, ctx.currentTime, 0.02);
+              gateOpen = true;
               return;
             }
-            analyser.getByteTimeDomainData(data);
-            let sum = 0;
-            for (let i = 0; i < data.length; i++) {
-              const v = (data[i] - 128) / 128;
-              sum += v * v;
-            }
-            const rms = Math.sqrt(sum / data.length);
+            lowpass.frequency.setTargetAtTime(4800, ctx.currentTime, 0.03);
+            analyser.getByteFrequencyData(freqData);
+            let voiceSum = 0;
+            for (let i = 2; i <= 34; i++) voiceSum += freqData[i];
+            const voiceAvg = voiceSum / 33;
+
+            let highSum = 0;
+            for (let i = 37; i <= 85; i++) highSum += freqData[i];
+            const highAvg = highSum / 49;
+
+            const isSpeechLike =
+              voiceAvg > Math.max(18, noiseFloor * 1.85) &&
+              voiceAvg >= highAvg * 0.85;
+
             const now = Date.now();
-            if (rms > 0.012) {
-              lastVoiceAt = now;
-              gateGain.gain.setTargetAtTime(1, ctx.currentTime, 0.015);
-            } else if (now - lastVoiceAt > 260) {
-              gateGain.gain.setTargetAtTime(0.03, ctx.currentTime, 0.06);
+            if (isSpeechLike) {
+              speechFrames += 1;
+              // Tek karelik (~20ms) klavye tıkırtısını atla, 2+ kare (~40ms) konuşmada aç
+              if (speechFrames >= 2 || gateOpen) {
+                lastVoiceAt = now;
+                gateOpen = true;
+                gateGain.gain.setTargetAtTime(1, ctx.currentTime, 0.012);
+              }
+            } else {
+              speechFrames = 0;
+              // Sessiz anlarda arka plan cızırtı tabanını uyarlamalı olarak öğren
+              if (!gateOpen) {
+                noiseFloor = noiseFloor * 0.96 + Math.min(voiceAvg, 38) * 0.04;
+              }
+              if (now - lastVoiceAt > 220) {
+                gateOpen = false;
+                gateGain.gain.setTargetAtTime(0.001, ctx.currentTime, 0.045);
+              }
             }
-          }, 30);
+          }, 20);
 
           micProcessorRef.current = { ctx, intervalId, gateGain };
           localStreamRef.current = dest.stream;
@@ -2508,133 +2540,210 @@ export function VoiceCallPanel() {
         </div>
       )}
 
-      {hasRemoteVideo && isWatchingRemoteStream && (
-        <div
-          ref={screenContainerRef}
-          onMouseMove={() => {
-            setIsStreamUiIdle(false);
-            if (streamIdleTimerRef.current) clearTimeout(streamIdleTimerRef.current);
-            streamIdleTimerRef.current = setTimeout(() => {
-              setIsStreamUiIdle(true);
-            }, 2500);
-          }}
-          onTouchStart={() => {
-            setIsStreamUiIdle(false);
-            if (streamIdleTimerRef.current) clearTimeout(streamIdleTimerRef.current);
-            streamIdleTimerRef.current = setTimeout(() => {
-              setIsStreamUiIdle(true);
-            }, 3500);
-          }}
-          onClick={() => {
-            setIsStreamUiIdle(false);
-            if (streamIdleTimerRef.current) clearTimeout(streamIdleTimerRef.current);
-            streamIdleTimerRef.current = setTimeout(() => {
-              setIsStreamUiIdle(true);
-            }, 3500);
-          }}
-          onMouseLeave={() => {
-            if (streamIdleTimerRef.current) clearTimeout(streamIdleTimerRef.current);
-            setIsStreamUiIdle(true);
-          }}
-          onContextMenu={(e) => {
-            e.preventDefault();
-            setIsStreamUiIdle(false);
-            setStreamCtxMenu({ x: e.clientX, y: e.clientY });
-          }}
-          title="Yayın sesi için sağ tıkla veya ses butonuna dokun"
-          className={`relative flex flex-col justify-between overflow-hidden bg-black transition-all ${
-            isStreamUiIdle ? "cursor-none" : ""
-          } ${
-            isFullscreen
-              ? "fixed inset-0 h-[100dvh] w-screen rounded-none border-0"
-              : `mx-auto w-fit max-w-full rounded-xl ${
-                  isStreamUiIdle ? "border-0" : "border border-white/15"
-                }`
-          }`}
-        >
-          <video
-            ref={remoteVideoRef}
-            autoPlay
-            playsInline
-            muted
-            className={
-              isFullscreen
-                ? "w-screen h-[100dvh] object-contain sm:object-fill"
-                : "block max-h-60 w-auto max-w-full object-contain"
-            }
-          />
+      {(isScreenSharing || (hasRemoteVideo && isWatchingRemoteStream)) && (
+        <div className="relative space-y-2">
+          {/* Çoklu Yayın Izgarası (Discord Tarzı) */}
           <div
-            onClick={(e) => e.stopPropagation()}
-            className={`absolute right-2 top-2 flex items-center gap-1.5 transition-opacity duration-300 ${
-              isStreamUiIdle ? "opacity-0 pointer-events-none" : "opacity-100"
+            className={`grid gap-2.5 ${
+              remoteStreamerIds.length + (isScreenSharing ? 1 : 0) >= 3
+                ? "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3"
+                : remoteStreamerIds.length + (isScreenSharing ? 1 : 0) === 2
+                ? "grid-cols-1 sm:grid-cols-2"
+                : "grid-cols-1"
             }`}
           >
-            <button
-              type="button"
-              title="Yayın Sesi Ayarla"
-              onClick={(e) => {
-                const rect = e.currentTarget.getBoundingClientRect();
-                setIsStreamUiIdle(false);
-                setStreamCtxMenu((prev) =>
-                  prev ? null : { x: rect.left, y: rect.bottom + 8 }
-                );
-              }}
-              className="flex items-center gap-1 rounded-lg bg-black/75 px-2 py-1.5 text-[11px] font-medium text-white hover:bg-black/90"
-            >
-              {streamMuted || streamVolume === 0 ? (
-                <VolumeX className="h-3.5 w-3.5 text-rose-400" />
-              ) : (
-                <Volume2 className="h-3.5 w-3.5 text-emerald-400" />
+            {hasRemoteVideo &&
+              isWatchingRemoteStream &&
+              (remoteStreamerIds.length > 0 ? remoteStreamerIds : ["default"]).map(
+                (sid) => {
+                  const sName =
+                    remoteCall?.participants.find((p) => p.id === sid)?.nickname ||
+                    users.find((u) => u.id === sid)?.nickname ||
+                    "Yayın";
+                  const isFocused = watchedStreamerId === sid;
+                  const streamObj =
+                    sid === "default"
+                      ? remoteVideoStreamRef.current
+                      : remoteStreamsByPeerRef.current.get(sid) ||
+                        remoteVideoStreamRef.current;
+
+                  return (
+                    <div
+                      key={`stream_card_${sid}`}
+                      ref={
+                        isFocused || remoteStreamerIds.length <= 1
+                          ? screenContainerRef
+                          : undefined
+                      }
+                      onMouseMove={() => {
+                        setIsStreamUiIdle(false);
+                        if (streamIdleTimerRef.current)
+                          clearTimeout(streamIdleTimerRef.current);
+                        streamIdleTimerRef.current = setTimeout(() => {
+                          setIsStreamUiIdle(true);
+                        }, 2500);
+                      }}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        setIsStreamUiIdle(false);
+                        setStreamCtxMenu({ x: e.clientX, y: e.clientY });
+                      }}
+                      className={`relative flex flex-col justify-between overflow-hidden bg-black transition-all ${
+                        isFullscreen && (isFocused || remoteStreamerIds.length <= 1)
+                          ? "fixed inset-0 z-50 h-[100dvh] w-screen rounded-none border-0"
+                          : `rounded-xl border ${
+                              isFocused
+                                ? "sm:col-span-2 lg:col-span-3 border-emerald-400/60"
+                                : "border-white/15"
+                            }`
+                      }`}
+                    >
+                      <div className="absolute left-2 top-2 z-10 flex items-center gap-1.5 rounded-lg bg-black/75 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                        <span>{sName} · Canlı Yayın</span>
+                      </div>
+
+                      <video
+                        ref={(el) => {
+                          if (isFocused || remoteStreamerIds.length <= 1) {
+                            remoteVideoRef.current = el;
+                          }
+                          if (el && streamObj && el.srcObject !== streamObj) {
+                            el.srcObject = streamObj;
+                            el.play().catch(() => {});
+                          }
+                        }}
+                        autoPlay
+                        playsInline
+                        muted
+                        className={
+                          isFullscreen && (isFocused || remoteStreamerIds.length <= 1)
+                            ? "w-screen h-[100dvh] object-contain sm:object-fill"
+                            : isFocused
+                            ? "block max-h-[60vh] w-full object-contain"
+                            : "block h-48 sm:h-56 w-full object-contain"
+                        }
+                      />
+
+                      <div
+                        onClick={(e) => e.stopPropagation()}
+                        className={`absolute right-2 top-2 z-10 flex items-center gap-1 transition-opacity duration-300 ${
+                          isStreamUiIdle
+                            ? "opacity-0 pointer-events-none"
+                            : "opacity-100"
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          title="Yayın Sesi Ayarla"
+                          onClick={(e) => {
+                            const rect = e.currentTarget.getBoundingClientRect();
+                            setIsStreamUiIdle(false);
+                            setStreamCtxMenu((prev) =>
+                              prev ? null : { x: rect.left, y: rect.bottom + 8 }
+                            );
+                          }}
+                          className="flex items-center gap-1 rounded-lg bg-black/75 px-2 py-1 text-[10px] font-medium text-white hover:bg-black/90"
+                        >
+                          {streamMuted || streamVolume === 0 ? (
+                            <VolumeX className="h-3 w-3 text-rose-400" />
+                          ) : (
+                            <Volume2 className="h-3 w-3 text-emerald-400" />
+                          )}
+                          <span className="tabular-nums">
+                            {streamMuted ? "0%" : `%${streamVolume}`}
+                          </span>
+                        </button>
+                        {remoteStreamerIds.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setWatchedStreamerId(isFocused ? null : sid)
+                            }
+                            className="rounded-lg bg-black/75 px-2 py-1 text-[10px] font-medium text-white hover:bg-emerald-600"
+                          >
+                            {isFocused ? "Izgara" : "Büyüt"}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          title="Küçük Pencere (Picture-in-Picture)"
+                          onClick={() => {
+                            const vid = remoteVideoRef.current;
+                            if (!vid) return;
+                            if (document.pictureInPictureElement) {
+                              document.exitPictureInPicture().catch(() => {});
+                            } else if (
+                              typeof vid.requestPictureInPicture === "function"
+                            ) {
+                              vid.requestPictureInPicture().catch(() => {});
+                            }
+                          }}
+                          className="rounded-lg bg-black/75 p-1 text-white hover:bg-black/90"
+                        >
+                          <PictureInPicture2 className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          title="Tam Ekran"
+                          onClick={() => {
+                            setWatchedStreamerId(sid === "default" ? null : sid);
+                            if (document.fullscreenElement) {
+                              document.exitFullscreen().catch(() => {});
+                            } else {
+                              screenContainerRef.current
+                                ?.requestFullscreen?.()
+                                .catch(() => {});
+                            }
+                          }}
+                          className="rounded-lg bg-black/75 p-1 text-white hover:bg-black/90"
+                        >
+                          <Maximize2 className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          title="Yayını İzlemeyi Bırak"
+                          onClick={() => {
+                            if (document.fullscreenElement) {
+                              document.exitFullscreen().catch(() => {});
+                            }
+                            setIsWatchingRemoteStream(false);
+                            setStreamCtxMenu(null);
+                          }}
+                          className="rounded-lg bg-rose-600/85 p-1 text-white hover:bg-rose-500"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                }
               )}
-              <span className="tabular-nums">
-                {streamMuted ? "0%" : `%${streamVolume}`}
-              </span>
-            </button>
-            <button
-              type="button"
-              title="Küçük Pencere (Picture-in-Picture)"
-              onClick={() => {
-                const vid = remoteVideoRef.current;
-                if (!vid) return;
-                if (document.pictureInPictureElement) {
-                  document.exitPictureInPicture().catch(() => {});
-                } else if (typeof vid.requestPictureInPicture === "function") {
-                  vid.requestPictureInPicture().catch(() => {});
-                }
-              }}
-              className="rounded-lg bg-black/70 p-1.5 text-white hover:bg-black/90"
-            >
-              <PictureInPicture2 className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              title="Tam Ekran"
-              onClick={() => {
-                if (document.fullscreenElement) {
-                  document.exitFullscreen().catch(() => {});
-                } else {
-                  screenContainerRef.current?.requestFullscreen?.().catch(() => {});
-                }
-              }}
-              className="rounded-lg bg-black/70 p-1.5 text-white hover:bg-black/90"
-            >
-              <Maximize2 className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              title="Yayını İzlemeyi Bırak"
-              onClick={() => {
-                if (document.fullscreenElement) {
-                  document.exitFullscreen().catch(() => {});
-                }
-                setIsWatchingRemoteStream(false);
-                setStreamCtxMenu(null);
-              }}
-              className="flex items-center gap-1 rounded-lg bg-rose-600/85 px-2 py-1 text-[11px] font-medium text-white hover:bg-rose-500"
-            >
-              <X className="h-3.5 w-3.5" />
-              <span>İzlemeyi Bırak</span>
-            </button>
+
+            {isScreenSharing && (
+              <div className="relative overflow-hidden rounded-xl border border-indigo-500/40 bg-black">
+                <div className="absolute left-2 top-2 z-10 rounded-lg bg-indigo-600/90 px-2 py-0.5 text-[10px] font-semibold text-white">
+                  Senin Yayının
+                </div>
+                <video
+                  ref={(el) => {
+                    localScreenPreviewRef.current = el;
+                    if (
+                      el &&
+                      screenStreamRef.current &&
+                      el.srcObject !== screenStreamRef.current
+                    ) {
+                      el.srcObject = screenStreamRef.current;
+                      el.play().catch(() => {});
+                    }
+                  }}
+                  autoPlay
+                  muted
+                  playsInline
+                  className="block h-48 sm:h-56 w-full object-contain"
+                />
+              </div>
+            )}
           </div>
 
           {streamCtxMenu && (
@@ -2791,20 +2900,6 @@ export function VoiceCallPanel() {
         </div>
       )}
 
-      {isScreenSharing && (
-        <div className="relative mx-auto w-fit max-w-full overflow-hidden rounded-xl border border-indigo-500/30 bg-black">
-          <div className="absolute left-2 top-2 z-10 rounded bg-indigo-600/90 px-2 py-0.5 text-[10px] font-semibold text-white">
-            Ekranını Paylaşıyorsun
-          </div>
-          <video
-            ref={localScreenPreviewRef}
-            autoPlay
-            muted
-            playsInline
-            className="block h-40 w-auto max-w-full object-contain"
-          />
-        </div>
-      )}
       </div>
     </div>
   );
