@@ -421,6 +421,8 @@ interface AppContextValue {
   setAudioOutputDeviceId: (id: string) => void;
   noiseSuppressionMode: "AGGRESSIVE" | "NORMAL" | "OFF";
   setNoiseSuppressionMode: (mode: "AGGRESSIVE" | "NORMAL" | "OFF") => void;
+  micSensitivityDb: number;
+  setMicSensitivityDb: (db: number) => void;
   roomAutoRadio: boolean;
   setRoomAutoRadio: (v: boolean) => void;
   roomRecommendedTracks: TrackInfo[];
@@ -636,6 +638,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setNoiseSuppressionModeState(mode);
     try {
       localStorage.setItem("satir_arasi_noise_mode_v1", mode);
+    } catch {
+      // ignore
+    }
+  };
+
+  const [micSensitivityDb, setMicSensitivityDbState] = useState<number>(() => {
+    if (typeof window === "undefined") return -72;
+    try {
+      const saved = Number(localStorage.getItem("satir_arasi_mic_sensitivity_v1"));
+      if (Number.isFinite(saved) && saved >= -80 && saved <= -30) return saved;
+    } catch {
+      // ignore
+    }
+    return -72;
+  });
+
+  const setMicSensitivityDb = (db: number) => {
+    const clamped = Math.max(-80, Math.min(-30, Math.round(db)));
+    setMicSensitivityDbState(clamped);
+    try {
+      localStorage.setItem("satir_arasi_mic_sensitivity_v1", String(clamped));
     } catch {
       // ignore
     }
@@ -5829,6 +5852,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setAudioOutputDeviceId,
         noiseSuppressionMode,
         setNoiseSuppressionMode,
+        micSensitivityDb,
+        setMicSensitivityDb,
         roomAutoRadio,
         setRoomAutoRadio,
         roomRecommendedTracks,

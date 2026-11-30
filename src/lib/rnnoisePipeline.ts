@@ -9,6 +9,8 @@ export interface DenoisedMicHandle {
   stream: MediaStream;
   ctx: AudioContext;
   setMode: (mode: NoiseSuppressionMode) => void;
+  setSensitivityDb: (db: number) => void;
+  getLevelDb: () => number;
   destroy: () => void;
 }
 
@@ -44,7 +46,8 @@ async function getRnnoiseWasm(): Promise<ArrayBuffer> {
 
 export async function createDenoisedMicPipeline(
   rawStream: MediaStream,
-  initialMode: NoiseSuppressionMode = "AGGRESSIVE"
+  initialMode: NoiseSuppressionMode = "AGGRESSIVE",
+  initialSensitivityDb = -72
 ): Promise<DenoisedMicHandle> {
   const Ctor =
     window.AudioContext ||
@@ -71,36 +74,39 @@ export async function createDenoisedMicPipeline(
   const src = ctx.createMediaStreamSource(rawStream);
   const highpass = ctx.createBiquadFilter();
   highpass.type = "highpass";
-  highpass.frequency.value = initialMode === "AGGRESSIVE" ? 85 : 70;
+  highpass.frequency.value = initialMode === "AGGRESSIVE" ? 95 : 75;
   highpass.Q.value = 0.7;
 
-  // Sesin toklaşmaması için üst frekansları açık tut (11kHz / 14kHz) + netlik EQ
+  // Cızırtıyı yükselten kompresör ve EQ boost kaldırıldı; sadece temiz kesim
   const lowpass = ctx.createBiquadFilter();
   lowpass.type = "lowpass";
-  lowpass.frequency.value = initialMode === "AGGRESSIVE" ? 11000 : 14000;
+  lowpass.frequency.value = initialMode === "AGGRESSIVE" ? 8500 : 12500;
   lowpass.Q.value = 0.7;
 
-  const clarityEq = ctx.createBiquadFilter();
-  clarityEq.type = "peaking";
-  clarityEq.frequency.value = 3200;
-  clarityEq.Q.value = 1.0;
-  clarityEq.gain.value = 2.5;
-
-  const compressor = ctx.createDynamicsCompressor();
-  compressor.threshold.value = -24;
-  compressor.knee.value = 22;
-  compressor.ratio.value = 2.5;
-  compressor.attack.value = 0.006;
-  compressor.release.value = 0.16;
-
-  const makeupGain = ctx.createGain();
-  makeupGain.gain.value = 1.15;
+  const analyser = ctx.createAnalyser();
+  analyser.fftSize = 256;
+  const gateGain = ctx.createGain();
+  gateGain.gain.value = 1;
 
   const dryGain = ctx.createGain();
   const wetGain = ctx.createGain();
   const dest = ctx.createMediaStreamDestination();
 
   let denoiserNode: GtcrnWorkletNodeType | RnnoiseWorkletNodeType | null = null;
+  let currentMode: NoiseSuppressionMode = initialMode;
+  let thresholdDb = initialSensitivityDb;
+  let lastOpenAt = Date.now();
+  const tdBuf = new Float32Array(analyser.fftSize);
+
+  const measureDb = (): number => {
+    analyser.getFloatTimeDomainData(tdBuf);
+    let sum = 0;
+    for (let i = 0; i < tdBuf.length; i++) {
+      sum += tdBuf[i] * tdBuf[i];
+    }
+    const rms = Math.sqrt(sum / tdBuf.length);
+    return rms > 1e-5 ? 20 * Math.log10(rms) : -90;
+  };
 
   try {
     const mod = await import("@sapphi-red/web-noise-suppressor");
@@ -130,10 +136,9 @@ export async function createDenoisedMicPipeline(
     src.connect(highpass);
     highpass.connect(lowpass);
     lowpass.connect(denoiserNode);
-    denoiserNode.connect(clarityEq);
-    clarityEq.connect(compressor);
-    compressor.connect(makeupGain);
-    makeupGain.connect(wetGain);
+    denoiserNode.connect(analyser);
+    denoiserNode.connect(gateGain);
+    gateGain.connect(wetGain);
     wetGain.connect(dest);
   } catch {
     src.connect(dryGain);
@@ -141,14 +146,30 @@ export async function createDenoisedMicPipeline(
 
     src.connect(highpass);
     highpass.connect(lowpass);
-    lowpass.connect(clarityEq);
-    clarityEq.connect(compressor);
-    compressor.connect(makeupGain);
-    makeupGain.connect(wetGain);
+    lowpass.connect(analyser);
+    lowpass.connect(gateGain);
+    gateGain.connect(wetGain);
     wetGain.connect(dest);
   }
 
+  // Kullanıcı -80dB'den yüksek bir eşik seçtiyse (örn. -55dB), o eşiğin altını yumuşakça kısar
+  const gateTimer = setInterval(() => {
+    if (currentMode === "OFF" || thresholdDb <= -78) {
+      gateGain.gain.value = 1;
+      return;
+    }
+    const db = measureDb();
+    const now = Date.now();
+    if (db >= thresholdDb) {
+      lastOpenAt = now;
+      gateGain.gain.setTargetAtTime(1, ctx.currentTime, 0.01);
+    } else if (now - lastOpenAt > 260) {
+      gateGain.gain.setTargetAtTime(0.02, ctx.currentTime, 0.05);
+    }
+  }, 25);
+
   const applyMode = (mode: NoiseSuppressionMode) => {
+    currentMode = mode;
     if (ctx.state === "suspended") {
       ctx.resume().catch(() => {});
     }
@@ -162,8 +183,8 @@ export async function createDenoisedMicPipeline(
       dryGain.gain.value = 1;
       wetGain.gain.value = 0;
     } else {
-      highpass.frequency.value = mode === "AGGRESSIVE" ? 85 : 70;
-      lowpass.frequency.value = mode === "AGGRESSIVE" ? 11000 : 14000;
+      highpass.frequency.value = mode === "AGGRESSIVE" ? 95 : 75;
+      lowpass.frequency.value = mode === "AGGRESSIVE" ? 8500 : 12500;
       dryGain.gain.value = 0;
       wetGain.gain.value = 1;
     }
@@ -175,7 +196,12 @@ export async function createDenoisedMicPipeline(
     stream: dest.stream,
     ctx,
     setMode: applyMode,
+    setSensitivityDb: (db: number) => {
+      thresholdDb = db;
+    },
+    getLevelDb: measureDb,
     destroy: () => {
+      clearInterval(gateTimer);
       try {
         denoiserNode?.destroy();
       } catch {

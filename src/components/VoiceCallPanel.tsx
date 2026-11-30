@@ -132,6 +132,7 @@ export function VoiceCallPanel() {
     audioOutputDeviceId,
     noiseSuppressionMode,
     setNoiseSuppressionMode,
+    micSensitivityDb,
     communityRooms,
   } = useApp();
   const callApi = `${apiBaseUrl}/api/call`;
@@ -812,6 +813,10 @@ export function VoiceCallPanel() {
     micProcessorRef.current?.setMode(noiseSuppressionMode);
   }, [noiseSuppressionMode]);
 
+  useEffect(() => {
+    micProcessorRef.current?.setSensitivityDb(micSensitivityDb);
+  }, [micSensitivityDb]);
+
   const ensureLocalMic = async (forceRefresh = false): Promise<MediaStream | null> => {
     if (!forceRefresh && localStreamRef.current) return localStreamRef.current;
     try {
@@ -842,7 +847,8 @@ export function VoiceCallPanel() {
       try {
         const handle = await createDenoisedMicPipeline(
           rawStream,
-          noiseSuppressionModeRef.current
+          noiseSuppressionModeRef.current,
+          micSensitivityDb
         );
         micProcessorRef.current = handle;
         localStreamRef.current = handle.stream;

@@ -32,6 +32,8 @@ export function AudioDeviceSelector({
     setAudioOutputDeviceId,
     noiseSuppressionMode,
     setNoiseSuppressionMode,
+    micSensitivityDb,
+    setMicSensitivityDb,
     showToast,
   } = useApp();
 
@@ -41,6 +43,7 @@ export function AudioDeviceSelector({
   const [loading, setLoading] = useState(false);
   const [sinkSupported, setSinkSupported] = useState(true);
   const [testingMic, setTestingMic] = useState(false);
+  const [micLevelDb, setMicLevelDb] = useState(-90);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const testAudioRef = useRef<HTMLAudioElement | null>(null);
   const testRawStreamRef = useRef<MediaStream | null>(null);
@@ -77,7 +80,11 @@ export function AudioDeviceSelector({
         video: false,
       });
       testRawStreamRef.current = raw;
-      const handle = await createDenoisedMicPipeline(raw, noiseSuppressionMode);
+      const handle = await createDenoisedMicPipeline(
+        raw,
+        noiseSuppressionMode,
+        micSensitivityDb
+      );
       testHandleRef.current = handle;
       if (testAudioRef.current) {
         testAudioRef.current.srcObject = handle.stream;
@@ -99,6 +106,23 @@ export function AudioDeviceSelector({
   useEffect(() => {
     testHandleRef.current?.setMode(noiseSuppressionMode);
   }, [noiseSuppressionMode]);
+
+  useEffect(() => {
+    testHandleRef.current?.setSensitivityDb(micSensitivityDb);
+  }, [micSensitivityDb]);
+
+  useEffect(() => {
+    if (!testingMic) {
+      setMicLevelDb(-90);
+      return;
+    }
+    const t = setInterval(() => {
+      if (testHandleRef.current) {
+        setMicLevelDb(testHandleRef.current.getLevelDb());
+      }
+    }, 60);
+    return () => clearInterval(t);
+  }, [testingMic]);
 
   useEffect(() => {
     return () => stopMicTest();
@@ -323,6 +347,40 @@ export function AudioDeviceSelector({
                   {m.label}
                 </button>
               ))}
+            </div>
+            <div className="space-y-1 pt-1">
+              <div className="flex items-center justify-between text-[10px] text-gray-300">
+                <span>Mikrofon Hassasiyet Eşiği</span>
+                <span className="font-semibold text-emerald-300">
+                  {micSensitivityDb <= -78 ? "Otomatik" : `${micSensitivityDb} dB`}
+                </span>
+              </div>
+              <input
+                type="range"
+                min={-80}
+                max={-30}
+                step={1}
+                value={micSensitivityDb}
+                onChange={(e) => setMicSensitivityDb(Number(e.target.value))}
+                className="w-full accent-emerald-500 h-1.5"
+              />
+              {testingMic && (
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                  <div
+                    className={`h-full transition-all duration-75 ${
+                      micLevelDb >= micSensitivityDb
+                        ? "bg-emerald-400"
+                        : "bg-amber-400/60"
+                    }`}
+                    style={{
+                      width: `${Math.max(
+                        0,
+                        Math.min(100, ((micLevelDb + 80) / 50) * 100)
+                      )}%`,
+                    }}
+                  />
+                </div>
+              )}
             </div>
             <button
               type="button"
