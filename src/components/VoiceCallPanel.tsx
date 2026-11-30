@@ -2575,13 +2575,21 @@ export function VoiceCallPanel() {
                           ? screenContainerRef
                           : undefined
                       }
-                      onMouseMove={() => {
+                      onMouseMove={(e) => {
+                        if (Math.abs(e.movementX) < 2 && Math.abs(e.movementY) < 2) {
+                          return;
+                        }
                         setIsStreamUiIdle(false);
                         if (streamIdleTimerRef.current)
                           clearTimeout(streamIdleTimerRef.current);
                         streamIdleTimerRef.current = setTimeout(() => {
                           setIsStreamUiIdle(true);
-                        }, 2500);
+                        }, 2000);
+                      }}
+                      onMouseLeave={() => {
+                        if (streamIdleTimerRef.current)
+                          clearTimeout(streamIdleTimerRef.current);
+                        setIsStreamUiIdle(true);
                       }}
                       onContextMenu={(e) => {
                         e.preventDefault();
@@ -2589,6 +2597,8 @@ export function VoiceCallPanel() {
                         setStreamCtxMenu({ x: e.clientX, y: e.clientY });
                       }}
                       className={`relative flex flex-col justify-between overflow-hidden bg-black transition-all ${
+                        isStreamUiIdle ? "cursor-none" : ""
+                      } ${
                         isFullscreen && (isFocused || remoteStreamerIds.length <= 1)
                           ? "fixed inset-0 z-50 h-[100dvh] w-screen rounded-none border-0"
                           : `rounded-xl border ${
@@ -2598,7 +2608,13 @@ export function VoiceCallPanel() {
                             }`
                       }`}
                     >
-                      <div className="absolute left-2 top-2 z-10 flex items-center gap-1.5 rounded-lg bg-black/75 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                      <div
+                        className={`absolute left-2 top-2 z-10 flex items-center gap-1.5 rounded-lg bg-black/75 px-2 py-0.5 text-[10px] font-semibold text-emerald-300 transition-opacity duration-300 ${
+                          isStreamUiIdle
+                            ? "opacity-0 pointer-events-none"
+                            : "opacity-100"
+                        }`}
+                      >
                         <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
                         <span>{sName} · Canlı Yayın</span>
                       </div>
@@ -2722,7 +2738,11 @@ export function VoiceCallPanel() {
 
             {isScreenSharing && (
               <div className="relative overflow-hidden rounded-xl border border-indigo-500/40 bg-black">
-                <div className="absolute left-2 top-2 z-10 rounded-lg bg-indigo-600/90 px-2 py-0.5 text-[10px] font-semibold text-white">
+                <div
+                  className={`absolute left-2 top-2 z-10 rounded-lg bg-indigo-600/90 px-2 py-0.5 text-[10px] font-semibold text-white transition-opacity duration-300 ${
+                    isStreamUiIdle ? "opacity-0 pointer-events-none" : "opacity-100"
+                  }`}
+                >
                   Senin Yayının
                 </div>
                 <video
