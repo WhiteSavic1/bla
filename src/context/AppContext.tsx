@@ -795,7 +795,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [banSanctions, setBanSanctions] = useState<Record<string, ModerationSanction>>({});
   const [bannedDeviceIds, setBannedDeviceIds] = useState<string[]>([]);
   const [userDeviceIds, setUserDeviceIds] = useState<Record<string, string[]>>({});
-  const [xpByUser, setXpByUser] = useState<Record<string, number>>({});
+  const [xpByUser, setXpByUser] = useState<Record<string, number>>(() => {
+    if (typeof window === "undefined") return {};
+    try {
+      const raw = localStorage.getItem("satir_arasi_xp_v1");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          return parsed as Record<string, number>;
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return {};
+  });
   const [communityRooms, setCommunityRooms] = useState<CommunityRoom[]>([]);
   const [activeCommunityRoomId, setActiveCommunityRoomId] = useState<string | null>(null);
   const [pinnedConvIds, setPinnedConvIds] = useState<string[]>([]);
@@ -1352,6 +1366,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             for (const [uid, val] of Object.entries(remote.xpByUser as Record<string, number>)) {
               if (typeof val === "number") merged[uid] = Math.max(merged[uid] || 0, val);
             }
+            try {
+              localStorage.setItem("satir_arasi_xp_v1", JSON.stringify(merged));
+            } catch {
+              // ignore
+            }
             return merged;
           });
         }
@@ -1371,8 +1390,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
     const primaryKeys =
       activeSection === "CHAT"
-        ? ["conversations", "friendRequests"]
-        : ["posts", "playlists"];
+        ? ["conversations", "friendRequests", "xpByUser", "communityRooms"]
+        : activeSection === "COMMUNITIES"
+        ? ["communityRooms", "xpByUser", "friendRequests"]
+        : ["posts", "playlists", "xpByUser", "communityRooms"];
     const secondaryKeys =
       activeSection === "CHAT"
         ? ["posts", "playlists"]
@@ -1424,11 +1445,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const intervalMs = activeSection === "CHAT" ? 12000 : 18000;
     const interval = setInterval(loadRemote, intervalMs);
     const onFocus = () => fetchKeys([...primaryKeys, ...secondaryKeys]);
+    const onVisibility = () => {
+      if (typeof document !== "undefined" && !document.hidden) {
+        fetchKeys([...primaryKeys, ...secondaryKeys]);
+      }
+    };
     window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
 
     let es: EventSource | null = null;
-    if (typeof window !== "undefined" && typeof EventSource !== "undefined") {
+    let sseReconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    const connectSse = () => {
+      if (!active || typeof window === "undefined" || typeof EventSource === "undefined") {
+        return;
+      }
       try {
+        if (es) es.close();
         es = new EventSource(`${apiUrl}/api/events`);
         es.addEventListener("sync", (ev) => {
           try {
@@ -1471,19 +1503,33 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             // ignore
           }
         });
+        es.onerror = () => {
+          if (!active) return;
+          if (es && es.readyState === EventSource.CLOSED) {
+            es.close();
+            es = null;
+            if (!sseReconnectTimer) {
+              sseReconnectTimer = setTimeout(() => {
+                sseReconnectTimer = null;
+                connectSse();
+              }, 3000);
+            }
+          }
+        };
       } catch {
         // ignore SSE init errors
       }
-    }
+    };
+    connectSse();
 
-  
-
-  return () => {
+    return () => {
       active = false;
       clearTimeout(t1);
       clearTimeout(t2);
       clearInterval(interval);
+      if (sseReconnectTimer) clearTimeout(sseReconnectTimer);
       window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
       if (es) es.close();
     };
   }, [activeApiUrl, fallbackApiUrl, activeSection]);
@@ -2961,10 +3007,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const awardXp = (amount: number) => {
     if (!currentUser.id || currentUser.id === "u_me" || amount <= 0) return;
-    setXpByUser((prev) => ({
-      ...prev,
-      [currentUser.id]: (prev[currentUser.id] || 0) + amount,
-    }));
+    setXpByUser((prev) => {
+      const next = {
+        ...prev,
+        [currentUser.id]: (prev[currentUser.id] || 0) + amount,
+      };
+      try {
+        localStorage.setItem("satir_arasi_xp_v1", JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
   };
 
   const getUserXp = (userId: string) => xpByUser[userId] || 0;
@@ -5496,6 +5550,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           : r
       )
     );
+    bumpLocalMutation();
     setActiveCommunityRoomId(roomId);
     return true;
   };
@@ -5512,6 +5567,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           : r
       )
     );
+    bumpLocalMutation();
     if (activeCommunityRoomId === roomId) setActiveCommunityRoomId(null);
   };
 
@@ -5553,6 +5609,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         r.id === roomId ? { ...r, messages: [...r.messages, msg] } : r
       )
     );
+    bumpLocalMutation();
     awardXp(2);
     updateQuestProgress((p) => ({ ...p, dailyMessages: p.dailyMessages + 1 }));
   };

@@ -53,7 +53,7 @@ export async function GET(req: Request) {
           !c ||
           c.status !== "ACTIVE" ||
           (c.participants?.length || 0) === 0 ||
-          Date.now() - c.updatedAt >= 25 * 1000
+          Date.now() - c.updatedAt >= 60 * 1000
         ) {
           return false;
         }
@@ -86,7 +86,7 @@ export async function GET(req: Request) {
       (!call ||
         call.status === "ENDED" ||
         (call.participants?.length || 0) === 0 ||
-        Date.now() - call.updatedAt > 25 * 1000) &&
+        Date.now() - call.updatedAt > 60 * 1000) &&
       viewerUserId
     ) {
       const mappedConvId = await kvGetJson<string>(`user_call:${viewerUserId}`);
@@ -96,7 +96,7 @@ export async function GET(req: Request) {
           mappedCall &&
           mappedCall.status === "ACTIVE" &&
           (mappedCall.participants?.length || 0) > 0 &&
-          Date.now() - mappedCall.updatedAt <= 25 * 1000
+          Date.now() - mappedCall.updatedAt <= 60 * 1000
         ) {
           resolvedConvId = mappedConvId;
           call = mappedCall;
@@ -107,7 +107,7 @@ export async function GET(req: Request) {
       !call ||
       call.status === "ENDED" ||
       (call.participants?.length || 0) === 0 ||
-      Date.now() - call.updatedAt > 25 * 1000
+      Date.now() - call.updatedAt > 60 * 1000
     ) {
       return NextResponse.json(
         { ok: true, call: null },
@@ -249,7 +249,7 @@ export async function POST(req: Request) {
       (!existing ||
         existing.status !== "ACTIVE" ||
         (existing.participants?.length || 0) === 0 ||
-        now - (existing.updatedAt || 0) >= 25 * 1000) &&
+        now - (existing.updatedAt || 0) >= 60 * 1000) &&
       userId &&
       (action === "START" || action === "JOIN" || action === "LEAVE" || action === "END")
     ) {
@@ -260,7 +260,7 @@ export async function POST(req: Request) {
           mappedCall &&
           mappedCall.status === "ACTIVE" &&
           (mappedCall.participants?.length || 0) > 0 &&
-          now - (mappedCall.updatedAt || 0) < 25 * 1000
+          now - (mappedCall.updatedAt || 0) < 60 * 1000
         ) {
           resolvedConvId = mappedConvId;
           key = `call:${resolvedConvId}`;
@@ -278,7 +278,7 @@ export async function POST(req: Request) {
         existing &&
         existing.status === "ACTIVE" &&
         existingParticipants.length > 0 &&
-        now - (existing.updatedAt || 0) < 25 * 1000
+        now - (existing.updatedAt || 0) < 60 * 1000
       ) {
         const alreadyIn = existingParticipants.some((p) => p.id === userId);
         const nextParticipants = alreadyIn

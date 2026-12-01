@@ -28,7 +28,7 @@ export async function GET(req: Request) {
         } catch {
           // ignore
         }
-      }, 25_000);
+      }, 12_000);
 
       cleanup = () => {
         clearInterval(heartbeat);

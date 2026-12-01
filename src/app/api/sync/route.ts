@@ -280,6 +280,51 @@ export async function POST(req: Request) {
           return;
         }
 
+        if (key === "xpByUser" && incoming && typeof incoming === "object" && !Array.isArray(incoming)) {
+          const existing =
+            (await kvGetJson<Record<string, number>>(`shared:${key}`)) ?? {};
+          const merged: Record<string, number> = { ...existing };
+          for (const [uid, val] of Object.entries(incoming as Record<string, unknown>)) {
+            if (typeof val === "number" && Number.isFinite(val)) {
+              merged[uid] = Math.max(merged[uid] || 0, val);
+            }
+          }
+          await kvSetJson(`shared:${key}`, merged);
+          return;
+        }
+
+        if (key === "communityRooms" && Array.isArray(incoming)) {
+          const existing =
+            (await kvGetJson<AnyItem[]>(`shared:${key}`)) ?? [];
+          const map = new Map<string, AnyItem>();
+          for (const r of existing) {
+            if (r?.id && !deletedSet.has(r.id)) map.set(r.id, r);
+          }
+          for (const r of incoming as AnyItem[]) {
+            if (!r?.id || deletedSet.has(r.id)) continue;
+            const prev = map.get(r.id);
+            if (!prev) {
+              const msgs = Array.isArray(r.messages)
+                ? (r.messages as AnyItem[]).filter((m) => m?.id && !deletedSet.has(m.id))
+                : [];
+              map.set(r.id, { ...r, messages: msgs });
+            } else {
+              const prevMsgs = Array.isArray(prev.messages) ? (prev.messages as AnyItem[]) : [];
+              const incMsgs = Array.isArray(r.messages) ? (r.messages as AnyItem[]) : [];
+              const mergedMsgs = mergeById(prevMsgs, incMsgs).filter(
+                (m) => m?.id && !deletedSet.has(m.id)
+              );
+              map.set(r.id, {
+                ...prev,
+                ...r,
+                messages: mergedMsgs,
+              });
+            }
+          }
+          await kvSetJson(`shared:${key}`, Array.from(map.values()));
+          return;
+        }
+
         await kvSetJson(`shared:${key}`, incoming);
       })
     );
