@@ -157,9 +157,6 @@ export function VoiceCallPanel() {
       ? activeCommunityRoomId
       : null;
   const convId = activeCallConvId || viewedConvId || "";
-  const isCommunityCall = communityRooms.some(
-    (r) => r.id === (remoteCall?.convId || convId)
-  );
   const convIdRef = useRef(convId);
   convIdRef.current = convId;
 
@@ -182,6 +179,9 @@ export function VoiceCallPanel() {
   const targetUserIds = activeTargetUserIds;
 
   const [remoteCall, setRemoteCall] = useState<RemoteCallData | null>(null);
+  const isCommunityCall = communityRooms.some(
+    (r) => r.id === (remoteCall?.convId || convId)
+  );
   const [viewedChatCall, setViewedChatCall] = useState<RemoteCallData | null>(null);
   const [isInCall, setIsInCall] = useState(false);
   const [peerConnected, setPeerConnected] = useState(false);
