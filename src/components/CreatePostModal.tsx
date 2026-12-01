@@ -1,12 +1,13 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { X, Music, Save, Send, Sparkles, Plus, Undo2, Redo2, Play, Square, Volume2 } from "lucide-react";
+import { X, Music, Save, Send, Sparkles, Plus, Undo2, Redo2, Play, Pause, Square, Volume2, RotateCcw, FastForward } from "lucide-react";
 import { useApp } from "@/context/AppContext";
 import { useTextHistory } from "@/hooks/useTextHistory";
 import {
   extractYouTubeId,
   FONT_STYLE_OPTIONS,
+  formatSeconds,
   getFontClass,
   MOOD_TAGS,
   SAMPLE_TRACK_CATALOG,
@@ -75,6 +76,9 @@ export function CreatePostModal() {
   const [trackMood, setTrackMood] =
     useState<TrackInfo["synthMood"]>("night");
   const [isPreviewingTrack, setIsPreviewingTrack] = useState(false);
+  const [isPreviewPaused, setIsPreviewPaused] = useState(false);
+  const [previewTime, setPreviewTime] = useState(0);
+  const [previewDuration, setPreviewDuration] = useState(30);
   const [previewVolume, setPreviewVolume] = useState(75);
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
   const previewYtRef = useRef<HTMLIFrameElement | null>(null);
@@ -457,45 +461,80 @@ export function CreatePostModal() {
                   />
                 </div>
 
-                {/* Şarkı Önizleme ve Ses Seviyesi Kontrolü */}
+                {/* Şarkı Önizleme ve İnteraktif Oynatıcı */}
                 {(trackPreviewUrl || extractYouTubeId(trackUrl)) && (
-                  <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-emerald-500/25 bg-[#151821]/90 px-3 py-2">
-                    <button
-                      type="button"
-                      onClick={() => setIsPreviewingTrack((v) => !v)}
-                      className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                        isPreviewingTrack
-                          ? "bg-rose-500 text-white hover:bg-rose-400"
-                          : "bg-emerald-500 text-black hover:bg-emerald-400"
-                      }`}
-                    >
-                      {isPreviewingTrack ? (
-                        <>
-                          <Square className="h-3.5 w-3.5 fill-current" />
-                          <span>Önizlemeyi Durdur</span>
-                        </>
-                      ) : (
-                        <>
-                          <Play className="h-3.5 w-3.5 fill-current" />
-                          <span>Seçili Kısmı Önizle</span>
-                        </>
-                      )}
-                    </button>
+                  <div className="space-y-2.5 rounded-xl border border-emerald-500/25 bg-[#151821]/90 p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (isPreviewingTrack) {
+                              setIsPreviewingTrack(false);
+                              setIsPreviewPaused(false);
+                            } else {
+                              setIsPreviewPaused(false);
+                              setIsPreviewingTrack(true);
+                            }
+                          }}
+                          className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                            isPreviewingTrack
+                              ? "bg-rose-500 text-white hover:bg-rose-400"
+                              : "bg-emerald-500 text-black hover:bg-emerald-400"
+                          }`}
+                        >
+                          {isPreviewingTrack ? (
+                            <>
+                              <Square className="h-3.5 w-3.5 fill-current" />
+                              <span>Durdur</span>
+                            </>
+                          ) : (
+                            <>
+                              <Play className="h-3.5 w-3.5 fill-current" />
+                              <span>Oynatıcıyı Aç</span>
+                            </>
+                          )}
+                        </button>
+                        {isPreviewingTrack && trackPreviewUrl && !extractYouTubeId(trackUrl) && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const el = previewAudioRef.current;
+                              if (!el) return;
+                              if (el.paused) {
+                                el.play().catch(() => {});
+                                setIsPreviewPaused(false);
+                              } else {
+                                el.pause();
+                                setIsPreviewPaused(true);
+                              }
+                            }}
+                            className="flex items-center gap-1 rounded-lg bg-white/10 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-white/20"
+                          >
+                            {isPreviewPaused ? (
+                              <Play className="h-3.5 w-3.5 fill-current" />
+                            ) : (
+                              <Pause className="h-3.5 w-3.5 fill-current" />
+                            )}
+                          </button>
+                        )}
+                      </div>
 
-                    <div className="flex items-center gap-2 flex-1 min-w-[140px] max-w-[220px]">
-                      <Volume2 className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
-                      <input
-                        type="range"
-                        min={0}
-                        max={100}
-                        value={previewVolume}
-                        onChange={(e) => setPreviewVolume(Number(e.target.value))}
-                        aria-label="Önizleme Ses Seviyesi"
-                        className="h-1.5 flex-1 accent-emerald-400 cursor-pointer"
-                      />
-                      <span className="w-8 text-right text-[11px] text-gray-300 tabular-nums">
-                        %{previewVolume}
-                      </span>
+                      <div className="flex items-center gap-2 flex-1 min-w-[140px] max-w-[220px]">
+                        <Volume2 className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                        <input
+                          type="range"
+                          min={0}
+                          max={100}
+                          value={previewVolume}
+                          onChange={(e) => setPreviewVolume(Number(e.target.value))}
+                          aria-label="Önizleme Ses Seviyesi"
+                          className="h-1.5 flex-1 accent-emerald-400 cursor-pointer"
+                        />
+                        <span className="w-8 text-right text-[11px] text-gray-300 tabular-nums">
+                          %{previewVolume}
+                        </span>
+                      </div>
                     </div>
 
                     {isPreviewingTrack &&
@@ -505,53 +544,131 @@ export function CreatePostModal() {
                         const eSec = parseSecInput(trackEndInput);
                         if (ytId) {
                           return (
-                            <div className="h-0 w-0 overflow-hidden opacity-0 pointer-events-none">
-                              <iframe
-                                ref={previewYtRef}
-                                key={`${ytId}_${sSec}_${eSec || ""}`}
-                                src={`https://www.youtube.com/embed/${ytId}?autoplay=1&enablejsapi=1${
-                                  sSec > 0 ? `&start=${sSec}` : ""
-                                }${typeof eSec === "number" && eSec > sSec ? `&end=${eSec}` : ""}`}
-                                title="Önizleme"
-                                allow="autoplay; encrypted-media"
-                                onLoad={() => {
-                                  previewYtRef.current?.contentWindow?.postMessage(
-                                    JSON.stringify({
-                                      event: "command",
-                                      func: "setVolume",
-                                      args: [previewVolume],
-                                    }),
-                                    "*"
-                                  );
-                                }}
-                                className="h-1 w-1"
-                              />
+                            <div className="space-y-2">
+                              <div className="aspect-video max-h-48 w-full overflow-hidden rounded-lg border border-white/10 bg-black">
+                                <iframe
+                                  ref={previewYtRef}
+                                  key={`${ytId}_${sSec}_${eSec || ""}`}
+                                  src={`https://www.youtube.com/embed/${ytId}?autoplay=1&enablejsapi=1${
+                                    sSec > 0 ? `&start=${sSec}` : ""
+                                  }${typeof eSec === "number" && eSec > sSec ? `&end=${eSec}` : ""}`}
+                                  title="Önizleme"
+                                  allow="autoplay; encrypted-media"
+                                  onLoad={() => {
+                                    previewYtRef.current?.contentWindow?.postMessage(
+                                      JSON.stringify({
+                                        event: "command",
+                                        func: "setVolume",
+                                        args: [previewVolume],
+                                      }),
+                                      "*"
+                                    );
+                                  }}
+                                  className="h-full w-full"
+                                />
+                              </div>
                             </div>
                           );
                         }
                         if (trackPreviewUrl) {
                           return (
-                            <audio
-                              ref={previewAudioRef}
-                              src={trackPreviewUrl}
-                              autoPlay
-                              onLoadedMetadata={(e) => {
-                                const el = e.currentTarget;
-                                el.volume = Math.max(0, Math.min(1, previewVolume / 100));
-                                if (sSec > 0 && sSec < (el.duration || 30)) {
-                                  el.currentTime = sSec;
-                                }
-                              }}
-                              onTimeUpdate={(e) => {
-                                const el = e.currentTarget;
-                                if (typeof eSec === "number" && eSec > sSec && el.currentTime >= eSec) {
-                                  el.pause();
-                                  setIsPreviewingTrack(false);
-                                }
-                              }}
-                              onEnded={() => setIsPreviewingTrack(false)}
-                              className="hidden"
-                            />
+                            <div className="space-y-2">
+                              <audio
+                                ref={previewAudioRef}
+                                src={trackPreviewUrl}
+                                autoPlay
+                                onLoadedMetadata={(e) => {
+                                  const el = e.currentTarget;
+                                  el.volume = Math.max(0, Math.min(1, previewVolume / 100));
+                                  const dur = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : 30;
+                                  setPreviewDuration(dur);
+                                  if (sSec > 0 && sSec < dur) {
+                                    el.currentTime = sSec;
+                                    setPreviewTime(sSec);
+                                  } else {
+                                    setPreviewTime(0);
+                                  }
+                                }}
+                                onTimeUpdate={(e) => {
+                                  const el = e.currentTarget;
+                                  setPreviewTime(el.currentTime);
+                                  if (typeof eSec === "number" && eSec > sSec && el.currentTime >= eSec) {
+                                    el.pause();
+                                    setIsPreviewPaused(true);
+                                  }
+                                }}
+                                onEnded={() => setIsPreviewPaused(true)}
+                                className="hidden"
+                              />
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const el = previewAudioRef.current;
+                                    if (!el) return;
+                                    el.currentTime = Math.max(0, el.currentTime - 5);
+                                    setPreviewTime(el.currentTime);
+                                  }}
+                                  title="5 saniye geri"
+                                  className="flex items-center gap-0.5 rounded-lg bg-white/10 px-2 py-1 text-[10px] text-gray-200 hover:bg-white/20"
+                                >
+                                  <RotateCcw className="h-3 w-3" />
+                                  <span>-5s</span>
+                                </button>
+                                <span className="text-[11px] tabular-nums text-gray-300 w-9">
+                                  {formatSeconds(previewTime)}
+                                </span>
+                                <input
+                                  type="range"
+                                  min={0}
+                                  max={previewDuration || 30}
+                                  step={0.5}
+                                  value={previewTime}
+                                  onChange={(e) => {
+                                    const next = Number(e.target.value);
+                                    setPreviewTime(next);
+                                    if (previewAudioRef.current) {
+                                      previewAudioRef.current.currentTime = next;
+                                    }
+                                  }}
+                                  aria-label="Şarkı konumu"
+                                  className="h-1.5 flex-1 accent-emerald-400 cursor-pointer"
+                                />
+                                <span className="text-[11px] tabular-nums text-gray-400 w-9 text-right">
+                                  {formatSeconds(previewDuration)}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const el = previewAudioRef.current;
+                                    if (!el) return;
+                                    el.currentTime = Math.min(previewDuration || 30, el.currentTime + 5);
+                                    setPreviewTime(el.currentTime);
+                                  }}
+                                  title="5 saniye ileri"
+                                  className="flex items-center gap-0.5 rounded-lg bg-white/10 px-2 py-1 text-[10px] text-gray-200 hover:bg-white/20"
+                                >
+                                  <span>+5s</span>
+                                  <FastForward className="h-3 w-3" />
+                                </button>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => setTrackStartInput(formatSeconds(Math.floor(previewTime)))}
+                                  className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-[10px] font-medium text-emerald-300 hover:bg-emerald-500/20"
+                                >
+                                  Başlangıcı Buraya Al ({formatSeconds(Math.floor(previewTime))})
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setTrackEndInput(formatSeconds(Math.ceil(previewTime)))}
+                                  className="rounded-lg border border-indigo-500/30 bg-indigo-500/10 px-2.5 py-1 text-[10px] font-medium text-indigo-300 hover:bg-indigo-500/20"
+                                >
+                                  Bitişi Buraya Al ({formatSeconds(Math.ceil(previewTime))})
+                                </button>
+                              </div>
+                            </div>
                           );
                         }
                         return null;

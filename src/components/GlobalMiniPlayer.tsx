@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  Heart,
   Music,
   Pause,
   Play,
@@ -30,6 +31,8 @@ export function GlobalMiniPlayer() {
     toggleGlobalPlay,
     stopGlobalTrack,
     audioOutputDeviceId,
+    isTrackFavorite,
+    toggleFavoriteTrack,
   } = useApp();
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const ytIframeRef = useRef<HTMLIFrameElement | null>(null);
@@ -482,6 +485,26 @@ export function GlobalMiniPlayer() {
         )}
 
         <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={() => toggleFavoriteTrack(globalTrack)}
+            title={
+              isTrackFavorite(globalTrack)
+                ? "Favorilerden Çıkar"
+                : "Favori Şarkılarıma Ekle"
+            }
+            className={`rounded-lg p-1.5 transition ${
+              isTrackFavorite(globalTrack)
+                ? "text-rose-400 bg-rose-500/15"
+                : "text-gray-400 hover:bg-white/10 hover:text-rose-300"
+            }`}
+          >
+            <Heart
+              className={`h-3.5 w-3.5 ${
+                isTrackFavorite(globalTrack) ? "fill-current" : ""
+              }`}
+            />
+          </button>
           {!spId && (
             <button
               type="button"

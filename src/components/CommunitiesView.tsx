@@ -49,9 +49,16 @@ export function CommunitiesView() {
     blockedUserIds,
     startVoiceCall,
     openProfile,
+    activeSubTab,
+    setActiveSubTab,
   } = useApp();
 
   const [filterKind, setFilterKind] = useState<"ALL" | "COMMUNITY" | "TEMP_ROOM">("ALL");
+  React.useEffect(() => {
+    if (activeSubTab === "servers") setFilterKind("COMMUNITY");
+    else if (activeSubTab === "rooms") setFilterKind("TEMP_ROOM");
+    else setFilterKind("ALL");
+  }, [activeSubTab]);
   const [showCreate, setShowCreate] = useState(false);
   const [kind, setKind] = useState<"COMMUNITY" | "TEMP_ROOM">("TEMP_ROOM");
   const [name, setName] = useState("");
@@ -362,7 +369,12 @@ export function CommunitiesView() {
           <button
             key={t.id}
             type="button"
-            onClick={() => setFilterKind(t.id)}
+            onClick={() => {
+              setFilterKind(t.id);
+              setActiveSubTab(
+                t.id === "COMMUNITY" ? "servers" : t.id === "TEMP_ROOM" ? "rooms" : null
+              );
+            }}
             className={`rounded-xl px-3.5 py-1.5 text-xs font-medium transition ${
               filterKind === t.id
                 ? "bg-indigo-600 text-white"

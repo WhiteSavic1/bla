@@ -25,6 +25,8 @@ import { PlaylistsView } from "./PlaylistsView";
 export function AppShell() {
   const {
     activeSection,
+    activeSubTab,
+    setActiveSubTab,
     posts,
     users,
     openProfile,
@@ -42,6 +44,10 @@ export function AppShell() {
   } = useApp();
 
   const [feedScope, setFeedScope] = useState<"GENEL" | "FRIENDS">("GENEL");
+  useEffect(() => {
+    if (activeSection !== "FEED") return;
+    setFeedScope(activeSubTab === "friends" ? "FRIENDS" : "GENEL");
+  }, [activeSection, activeSubTab]);
   const [moodFilter, setMoodFilter] = useState<string>("ALL");
   const [tagSearchInput, setTagSearchInput] = useState<string>("");
   const [feedSort, setFeedSort] = useState<"NEWEST" | "POPULAR" | "MUSIC">("NEWEST");
@@ -173,7 +179,10 @@ export function AppShell() {
               <div className="inline-flex items-center gap-1 rounded-xl border border-white/10 bg-[#151821]/90 p-1 backdrop-blur-md">
                 <button
                   type="button"
-                  onClick={() => setFeedScope("GENEL")}
+                  onClick={() => {
+                    setFeedScope("GENEL");
+                    setActiveSubTab(null);
+                  }}
                   className={`rounded-lg px-4 py-1.5 text-xs font-semibold transition ${
                     feedScope === "GENEL"
                       ? "bg-indigo-600 text-white shadow"
@@ -184,7 +193,10 @@ export function AppShell() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setFeedScope("FRIENDS")}
+                  onClick={() => {
+                    setFeedScope("FRIENDS");
+                    setActiveSubTab("friends");
+                  }}
                   className={`rounded-lg px-4 py-1.5 text-xs font-semibold transition ${
                     feedScope === "FRIENDS"
                       ? "bg-indigo-600 text-white shadow"

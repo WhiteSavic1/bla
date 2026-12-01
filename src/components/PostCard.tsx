@@ -138,6 +138,8 @@ export function PostCard({ post }: { post: Post }) {
     undoRepost,
     playGlobalTrack,
     addToRoomQueue,
+    isTrackFavorite,
+    toggleFavoriteTrack,
     joinedRoomConvId,
     startMessageRequest,
     submitReport,
@@ -501,6 +503,26 @@ export function PostCard({ post }: { post: Post }) {
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => toggleFavoriteTrack(post.attachedTrack!)}
+              title={
+                isTrackFavorite(post.attachedTrack!)
+                  ? "Favorilerden Çıkar"
+                  : "Favori Şarkılarıma Ekle"
+              }
+              className={`rounded-lg p-1.5 transition ${
+                isTrackFavorite(post.attachedTrack!)
+                  ? "bg-rose-500/20 text-rose-400"
+                  : "bg-white/5 text-gray-400 hover:bg-white/10 hover:text-rose-300"
+              }`}
+            >
+              <Heart
+                className={`h-3.5 w-3.5 ${
+                  isTrackFavorite(post.attachedTrack!) ? "fill-current" : ""
+                }`}
+              />
+            </button>
             {joinedRoomConvId && (
               <button
                 type="button"

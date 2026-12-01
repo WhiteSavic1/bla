@@ -74,13 +74,20 @@ export async function createDenoisedMicPipeline(
   const src = ctx.createMediaStreamSource(rawStream);
   const highpass = ctx.createBiquadFilter();
   highpass.type = "highpass";
-  highpass.frequency.value = initialMode === "AGGRESSIVE" ? 95 : 75;
+  highpass.frequency.value = initialMode === "AGGRESSIVE" ? 115 : 75;
   highpass.Q.value = 0.7;
+
+  // Fare/klavye tıkırtılarının yoğun olduğu 4.8 kHz bandını yumuşat
+  const clickNotch = ctx.createBiquadFilter();
+  clickNotch.type = "peaking";
+  clickNotch.frequency.value = 4800;
+  clickNotch.Q.value = 1.4;
+  clickNotch.gain.value = initialMode === "AGGRESSIVE" ? -6 : 0;
 
   // Cızırtıyı yükselten kompresör ve EQ boost kaldırıldı; sadece temiz kesim
   const lowpass = ctx.createBiquadFilter();
   lowpass.type = "lowpass";
-  lowpass.frequency.value = initialMode === "AGGRESSIVE" ? 8500 : 12500;
+  lowpass.frequency.value = initialMode === "AGGRESSIVE" ? 6500 : 12500;
   lowpass.Q.value = 0.7;
 
   const analyser = ctx.createAnalyser();
@@ -134,7 +141,8 @@ export async function createDenoisedMicPipeline(
     dryGain.connect(dest);
 
     src.connect(highpass);
-    highpass.connect(lowpass);
+    highpass.connect(clickNotch);
+    clickNotch.connect(lowpass);
     lowpass.connect(denoiserNode);
     denoiserNode.connect(analyser);
     denoiserNode.connect(gateGain);
@@ -145,28 +153,48 @@ export async function createDenoisedMicPipeline(
     dryGain.connect(dest);
 
     src.connect(highpass);
-    highpass.connect(lowpass);
+    highpass.connect(clickNotch);
+    clickNotch.connect(lowpass);
     lowpass.connect(analyser);
     lowpass.connect(gateGain);
     gateGain.connect(wetGain);
     wetGain.connect(dest);
   }
 
-  // Kullanıcı -80dB'den yüksek bir eşik seçtiyse (örn. -55dB), o eşiğin altını yumuşakça kısar
+  // Ani fare/klavye tıkırtılarını (5-20ms) bastırmak için ardışık konuşma çerçevesi gerekir
+  let hotFrames = 0;
   const gateTimer = setInterval(() => {
-    if (currentMode === "OFF" || thresholdDb <= -78) {
+    if (currentMode === "OFF") {
       gateGain.gain.value = 1;
+      hotFrames = 0;
+      return;
+    }
+    const effectiveThreshold =
+      thresholdDb <= -78
+        ? currentMode === "AGGRESSIVE"
+          ? -58
+          : -90
+        : thresholdDb;
+    if (effectiveThreshold <= -78) {
+      gateGain.gain.value = 1;
+      hotFrames = 0;
       return;
     }
     const db = measureDb();
     const now = Date.now();
-    if (db >= thresholdDb) {
-      lastOpenAt = now;
-      gateGain.gain.setTargetAtTime(1, ctx.currentTime, 0.01);
-    } else if (now - lastOpenAt > 260) {
-      gateGain.gain.setTargetAtTime(0.02, ctx.currentTime, 0.05);
+    if (db >= effectiveThreshold) {
+      hotFrames += 1;
+      if (hotFrames >= 2 || db >= effectiveThreshold + 14) {
+        lastOpenAt = now;
+        gateGain.gain.setTargetAtTime(1, ctx.currentTime, 0.012);
+      }
+    } else {
+      hotFrames = 0;
+      if (now - lastOpenAt > 240) {
+        gateGain.gain.setTargetAtTime(0.02, ctx.currentTime, 0.04);
+      }
     }
-  }, 25);
+  }, 15);
 
   const applyMode = (mode: NoiseSuppressionMode) => {
     currentMode = mode;
@@ -183,8 +211,9 @@ export async function createDenoisedMicPipeline(
       dryGain.gain.value = 1;
       wetGain.gain.value = 0;
     } else {
-      highpass.frequency.value = mode === "AGGRESSIVE" ? 95 : 75;
-      lowpass.frequency.value = mode === "AGGRESSIVE" ? 8500 : 12500;
+      highpass.frequency.value = mode === "AGGRESSIVE" ? 115 : 75;
+      clickNotch.gain.value = mode === "AGGRESSIVE" ? -6 : 0;
+      lowpass.frequency.value = mode === "AGGRESSIVE" ? 6500 : 12500;
       dryGain.gain.value = 0;
       wetGain.gain.value = 1;
     }

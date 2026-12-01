@@ -48,9 +48,14 @@ export function PlaylistsView() {
     openProfile,
     requestConfirm,
     showToast,
+    activeSubTab,
+    setActiveSubTab,
   } = useApp();
 
   const [plTab, setPlTab] = useState<"MINE" | "FRIENDS">("MINE");
+  React.useEffect(() => {
+    setPlTab(activeSubTab === "friends" ? "FRIENDS" : "MINE");
+  }, [activeSubTab]);
   const [showCreator, setShowCreator] = useState(false);
   const [importUrl, setImportUrl] = useState("");
   const [isImporting, setIsImporting] = useState(false);
@@ -166,7 +171,10 @@ export function PlaylistsView() {
           <div className="flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#151821] p-1 w-fit">
             <button
               type="button"
-              onClick={() => setPlTab("MINE")}
+              onClick={() => {
+                setPlTab("MINE");
+                setActiveSubTab("mine");
+              }}
               className={`rounded-lg px-3.5 py-1.5 text-xs font-medium transition ${
                 plTab === "MINE"
                   ? "bg-emerald-500 text-black font-semibold"
@@ -177,7 +185,10 @@ export function PlaylistsView() {
             </button>
             <button
               type="button"
-              onClick={() => setPlTab("FRIENDS")}
+              onClick={() => {
+                setPlTab("FRIENDS");
+                setActiveSubTab("friends");
+              }}
               className={`rounded-lg px-3.5 py-1.5 text-xs font-medium transition ${
                 plTab === "FRIENDS"
                   ? "bg-indigo-600 text-white"
@@ -332,9 +343,37 @@ export function PlaylistsView() {
         </div>
         {(() => {
           const tq = trackSearch.trim().toLocaleLowerCase("tr-TR");
+          const rawMine = playlists.filter((p) => p.authorId === currentUser.id);
+          const hasFavPl = rawMine.some(
+            (p) =>
+              p.id === `pl_fav_${currentUser.id}` ||
+              p.title.trim().toLowerCase() === "favori şarkılarım"
+          );
+          const mineWithFav = hasFavPl
+            ? [...rawMine].sort((a, b) => {
+                const aFav =
+                  a.id === `pl_fav_${currentUser.id}` ||
+                  a.title.trim().toLowerCase() === "favori şarkılarım";
+                const bFav =
+                  b.id === `pl_fav_${currentUser.id}` ||
+                  b.title.trim().toLowerCase() === "favori şarkılarım";
+                return Number(bFav) - Number(aFav);
+              })
+            : [
+                {
+                  id: `pl_fav_${currentUser.id}`,
+                  title: "Favori Şarkılarım",
+                  description: "Şarkılardaki kalp (❤) butonuna basarak favorilerini buraya ekleyebilirsin.",
+                  authorId: currentUser.id,
+                  tracks: [],
+                  likes: [],
+                  createdAt: "Hazır",
+                },
+                ...rawMine,
+              ];
           const visiblePlaylists = (
             plTab === "MINE"
-              ? playlists.filter((p) => p.authorId === currentUser.id)
+              ? mineWithFav
               : playlists.filter(
                   (p) =>
                     p.authorId !== currentUser.id &&

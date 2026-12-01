@@ -7,6 +7,7 @@ import React, {
   useRef,
   useState,
 } from "react";
+import { buildAppPath, parseAppPath } from "@/lib/routes";
 import {
   ActiveSection,
   AdminRequest,
@@ -50,6 +51,8 @@ interface AppContextValue {
   // Navigation & UI
   activeSection: ActiveSection;
   setActiveSection: (s: ActiveSection) => void;
+  activeSubTab: string | null;
+  setActiveSubTab: (sub: string | null) => void;
   drawerOpen: boolean;
   setDrawerOpen: (v: boolean) => void;
   viewedProfileId: string | null;
@@ -342,6 +345,8 @@ interface AppContextValue {
   togglePlaylistShare: (playlistId: string) => void;
   sharePlaylistToFeed: (playlistId: string) => void;
   sharePlaylistToChat: (playlistId: string, convId: string) => void;
+  isTrackFavorite: (track?: TrackInfo | null) => boolean;
+  toggleFavoriteTrack: (track: TrackInfo) => void;
 
   activeProfileAudio: {
     userId: string;
@@ -519,7 +524,47 @@ const playNotificationChime = () => {
 const AppContext = createContext<AppContextValue | null>(null);
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
-  const [activeSection, setActiveSection] = useState<ActiveSection>("FEED");
+  const [activeSection, setActiveSectionState] = useState<ActiveSection>("FEED");
+  const [activeSubTab, setActiveSubTabState] = useState<string | null>(null);
+  const activeSectionRef = useRef<ActiveSection>("FEED");
+  activeSectionRef.current = activeSection;
+
+  const setActiveSection = (s: ActiveSection) => {
+    setActiveSectionState(s);
+    setActiveSubTabState(null);
+    if (typeof window !== "undefined") {
+      const nextPath = buildAppPath(s, null);
+      if (window.location.pathname !== nextPath) {
+        window.history.pushState(null, "", nextPath);
+      }
+    }
+  };
+
+  const setActiveSubTab = (sub: string | null) => {
+    setActiveSubTabState(sub);
+    if (typeof window !== "undefined") {
+      const nextPath = buildAppPath(activeSectionRef.current, sub);
+      if (window.location.pathname !== nextPath) {
+        window.history.pushState(null, "", nextPath);
+      }
+    }
+  };
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const syncFromLocation = (replaceIfRoot: boolean) => {
+      const { section, subTab } = parseAppPath(window.location.pathname);
+      setActiveSectionState(section);
+      setActiveSubTabState(subTab);
+      if (replaceIfRoot && window.location.pathname === "/") {
+        window.history.replaceState(null, "", buildAppPath(section, subTab));
+      }
+    };
+    syncFromLocation(true);
+    const onPopState = () => syncFromLocation(false);
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [viewedProfileId, setViewedProfileId] = useState<string | null>("u_me");
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -3735,6 +3780,66 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     showToast(`"${track.title}" listeye eklendi!`);
   };
 
+  const getTrackFavKey = (t: TrackInfo) =>
+    (t.url || "").trim().toLowerCase() ||
+    `${t.title.trim().toLowerCase()}__${(t.artist || "").trim().toLowerCase()}`;
+
+  const findFavoritesPlaylist = () =>
+    playlists.find(
+      (p) =>
+        p.id === `pl_fav_${currentUser.id}` ||
+        (p.authorId === currentUser.id &&
+          p.title.trim().toLowerCase() === "favori şarkılarım")
+    );
+
+  const isTrackFavorite = (track?: TrackInfo | null): boolean => {
+    if (!track) return false;
+    const favPl = findFavoritesPlaylist();
+    if (!favPl) return false;
+    const key = getTrackFavKey(track);
+    return favPl.tracks.some((t) => getTrackFavKey(t) === key);
+  };
+
+  const toggleFavoriteTrack = (track: TrackInfo) => {
+    if (!requireAuthAction()) return;
+    const key = getTrackFavKey(track);
+    const existing = findFavoritesPlaylist();
+    if (!existing) {
+      const favPl: Playlist = {
+        id: `pl_fav_${currentUser.id}`,
+        title: "Favori Şarkılarım",
+        description: "Favoriye eklediğin şarkılar burada toplanır.",
+        authorId: currentUser.id,
+        tracks: [{ ...track, id: track.id || `tr_${Date.now()}` }],
+        likes: [],
+        createdAt: "Az önce",
+      };
+      setPlaylists((prev) => [favPl, ...prev]);
+      bumpLocalMutation();
+      showToast(`"${track.title}" Favori Şarkılarım listesine eklendi!`);
+      return;
+    }
+    const already = existing.tracks.some((t) => getTrackFavKey(t) === key);
+    setPlaylists((prev) =>
+      prev.map((pl) =>
+        pl.id === existing.id
+          ? {
+              ...pl,
+              tracks: already
+                ? pl.tracks.filter((t) => getTrackFavKey(t) !== key)
+                : [{ ...track, id: track.id || `tr_${Date.now()}` }, ...pl.tracks],
+            }
+          : pl
+      )
+    );
+    bumpLocalMutation();
+    showToast(
+      already
+        ? `"${track.title}" favorilerden çıkarıldı.`
+        : `"${track.title}" Favori Şarkılarım listesine eklendi!`
+    );
+  };
+
   const toggleLikePlaylist = (playlistId: string) => {
     if (!requireAuthAction()) return;
     setPlaylists((prev) =>
@@ -5507,9 +5612,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     bumpLocalMutation();
     setActiveCommunityRoomId(room.id);
     if (cfg.kind === "TEMP_ROOM") {
-      awardXp(25);
       updateQuestProgress((p) => ({ ...p, weeklyRooms: p.weeklyRooms + 1 }));
-      showToast(`"${cleanName}" oluşturuldu (+25 XP)!`);
+      showToast(`"${cleanName}" odası oluşturuldu!`);
     } else {
       showToast(`"${cleanName}" topluluk sunucusu kuruldu!`);
     }
@@ -5736,6 +5840,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       value={{
         activeSection,
         setActiveSection,
+        activeSubTab,
+        setActiveSubTab,
         drawerOpen,
         setDrawerOpen,
         viewedProfileId,
@@ -5886,6 +5992,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setVolume,
         playGlobalTrack,
         playGlobalPlaylist,
+        isTrackFavorite,
+        toggleFavoriteTrack,
         nextGlobalTrack,
         prevGlobalTrack,
         toggleGlobalPlay,

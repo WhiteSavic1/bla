@@ -59,6 +59,8 @@ export function SettingsView() {
     setMuteUiSounds,
     mediaShortcuts,
     setMediaShortcuts,
+    activeSubTab,
+    setActiveSubTab,
   } = useApp();
 
   const [recordingShortcut, setRecordingShortcut] = useState<
@@ -68,6 +70,21 @@ export function SettingsView() {
   const [tab, setTab] = useState<
     "PROFILE" | "APPEARANCE" | "MUSIC" | "SHORTCUTS" | "SECURITY" | "SAVED" | "LIKED"
   >("PROFILE");
+
+  React.useEffect(() => {
+    const slugMap: Record<string, typeof tab> = {
+      profile: "PROFILE",
+      background: "APPEARANCE",
+      appearance: "APPEARANCE",
+      music: "MUSIC",
+      shortcuts: "SHORTCUTS",
+      security: "SECURITY",
+      saved: "SAVED",
+      liked: "LIKED",
+    };
+    const mapped = activeSubTab ? slugMap[activeSubTab] : undefined;
+    setTab(mapped || "PROFILE");
+  }, [activeSubTab]);
 
   // Profile form state
   const [nickname, setNickname] = useState(currentUser.nickname);
@@ -333,7 +350,19 @@ export function SettingsView() {
         {tabs.map((t) => (
           <button
             key={t.id}
-            onClick={() => setTab(t.id)}
+            onClick={() => {
+              setTab(t.id);
+              const slugMap: Record<typeof t.id, string> = {
+                PROFILE: "profile",
+                APPEARANCE: "background",
+                MUSIC: "music",
+                SHORTCUTS: "shortcuts",
+                SECURITY: "security",
+                SAVED: "saved",
+                LIKED: "liked",
+              };
+              setActiveSubTab(slugMap[t.id]);
+            }}
             className={`flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-medium transition ${
               tab === t.id
                 ? "bg-indigo-600 text-white"
