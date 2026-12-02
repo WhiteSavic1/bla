@@ -26,13 +26,19 @@ export function parseAppPath(pathname: string): {
 } {
   const parts = pathname
     .split("/")
-    .map((p) => p.trim().toLowerCase())
+    .map((p) => p.trim())
     .filter(Boolean);
   if (parts.length === 0) {
     return { section: "FEED", subTab: null };
   }
-  const section = SLUG_TO_SECTION[parts[0]] || "FEED";
-  const subTab = parts[1] || null;
+  const section = SLUG_TO_SECTION[parts[0].toLowerCase()] || "FEED";
+  if (
+    parts.length >= 3 &&
+    ["room", "join", "post"].includes(parts[1].toLowerCase())
+  ) {
+    return { section, subTab: `${parts[1].toLowerCase()}/${parts[2]}` };
+  }
+  const subTab = parts[1] ? parts[1].toLowerCase() : null;
   return { section, subTab };
 }
 
@@ -41,6 +47,12 @@ export function buildAppPath(
   subTab?: string | null
 ): string {
   const base = `/${SECTION_TO_SLUG[section] || "home"}`;
-  const cleanSub = (subTab || "").trim().toLowerCase();
+  const rawSub = (subTab || "").trim();
+  const cleanSub =
+    rawSub.startsWith("room/") ||
+    rawSub.startsWith("join/") ||
+    rawSub.startsWith("post/")
+      ? rawSub
+      : rawSub.toLowerCase();
   return cleanSub ? `${base}/${cleanSub}` : base;
 }

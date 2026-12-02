@@ -2022,7 +2022,7 @@ export function VoiceCallPanel() {
     <div
       className={`${
         isCommunityCall && activeSection === "CHAT" ? "hidden" : ""
-      } sticky top-0 z-30 shrink-0 w-full border-b border-emerald-500/25 bg-[#0E1716]/95 pl-16 pr-4 py-2.5 backdrop-blur-xl`}
+      } sticky top-0 z-30 shrink-0 w-full border-b border-emerald-500/25 bg-[#0E1716]/95 pl-14 sm:pl-16 pr-2.5 sm:pr-4 py-2 sm:py-2.5 backdrop-blur-xl`}
     >
       <div className="mx-auto max-w-[1440px] space-y-2">
         <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />

@@ -86,6 +86,10 @@ export interface Post {
   bookTitle?: string;
   bookAuthor?: string;
   attachedTrack?: TrackInfo;
+  poll?: {
+    question: string;
+    options: { id: string; text: string; voterIds: string[] }[];
+  };
   likes: string[]; // user IDs
   comments: PostComment[];
   highlights: PostHighlight[];
@@ -113,6 +117,11 @@ export interface UserProfile {
   profileAudio?: ProfileAudioConfig;
   vibeScore?: number;
   isOnline?: boolean;
+  currentListeningTrack?: {
+    title: string;
+    artist?: string;
+    updatedAt: number;
+  } | null;
 }
 
 export interface PrivateNote {
@@ -166,6 +175,7 @@ export interface Conversation {
   originPostId?: string;
   originPostPreview?: string;
   pinnedMessage?: { id: string; senderName: string; body: string } | null;
+  lastReadMsgIdByUser?: Record<string, string>;
   messages: ChatMessage[];
 }
 
@@ -246,6 +256,15 @@ export interface ModerationSanction {
   createdAtMs: number;
 }
 
+export interface CommunityPoll {
+  id: string;
+  question: string;
+  options: { id: string; text: string; voterIds: string[] }[];
+  creatorId: string;
+  creatorName: string;
+  createdAtMs: number;
+}
+
 export interface CommunityRoom {
   id: string;
   kind: "COMMUNITY" | "TEMP_ROOM";
@@ -263,6 +282,8 @@ export interface CommunityRoom {
   allowedSpeakers: string[];
   allowedScreenSharers: string[];
   speakRequests: { userId: string; nickname: string }[];
+  pinnedMessage?: { id: string; senderName: string; body: string } | null;
+  polls?: CommunityPoll[];
   messages: ChatMessage[];
   createdAtMs: number;
 }

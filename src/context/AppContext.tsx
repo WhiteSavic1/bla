@@ -211,6 +211,13 @@ interface AppContextValue {
   grantRoomSpeaker: (roomId: string, userId: string, allow: boolean) => void;
   grantRoomScreenShare: (roomId: string, userId: string, allow: boolean) => void;
   deleteCommunityRoom: (roomId: string) => void;
+  pinCommunityMessage: (
+    roomId: string,
+    pinned: { id: string; senderName: string; body: string } | null
+  ) => void;
+  createCommunityPoll: (roomId: string, question: string, options: string[]) => void;
+  voteCommunityPoll: (roomId: string, pollId: string, optionId: string) => void;
+  joinGroupByInvite: (convId: string) => boolean;
   themeMode: "SYSTEM" | "DARK" | "LIGHT";
   resolvedTheme: "dark" | "light";
   setThemeMode: (mode: "SYSTEM" | "DARK" | "LIGHT") => void;
@@ -268,6 +275,7 @@ interface AppContextValue {
   onlineUserIds: string[];
   updateBannerTheme: (themeId: string) => void;
   toggleLike: (postId: string) => void;
+  votePostPoll: (postId: string, optionId: string) => void;
   toggleSave: (postId: string) => void;
   addComment: (
     postId: string,
@@ -393,6 +401,9 @@ interface AppContextValue {
     pinned: Conversation["pinnedMessage"]
   ) => void;
   toggleMessageReaction: (convId: string, msgId: string, emoji: string) => void;
+  markConversationRead: (convId: string, msgId: string) => void;
+  desktopNotificationsEnabled: boolean;
+  toggleDesktopNotifications: () => Promise<void>;
 
   listeningRoom: ListeningRoomState;
   joinedRoomConvId: string | null;
@@ -3486,6 +3497,29 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     showToast("Taslak yayınlandı!");
   };
 
+  const votePostPoll = (postId: string, optionId: string) => {
+    if (!requireAuthAction()) return;
+    setPosts((prev) =>
+      prev.map((p) => {
+        if (p.id !== postId || !p.poll) return p;
+        return {
+          ...p,
+          poll: {
+            ...p.poll,
+            options: p.poll.options.map((o) => {
+              const withoutMe = o.voterIds.filter((id) => id !== currentUser.id);
+              if (o.id === optionId && !o.voterIds.includes(currentUser.id)) {
+                return { ...o, voterIds: [...withoutMe, currentUser.id] };
+              }
+              return { ...o, voterIds: withoutMe };
+            }),
+          },
+        };
+      })
+    );
+    bumpLocalMutation();
+  };
+
   const toggleLike = (postId: string) => {
     if (!requireAuthAction()) return;
     setPosts((prev) =>
@@ -4733,6 +4767,112 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     showToast(pinned ? "Mesaj sohbete sabitlendi." : "Sabitlenen mesaj kaldırıldı.");
   };
 
+  const [desktopNotificationsEnabled, setDesktopNotificationsEnabled] = useState<boolean>(() => {
+    if (typeof window === "undefined") return false;
+    try {
+      return localStorage.getItem("satir_arasi_desktop_notifs_v1") === "1";
+    } catch {
+      return false;
+    }
+  });
+
+  const toggleDesktopNotifications = async () => {
+    if (typeof window === "undefined" || typeof Notification === "undefined") {
+      showToast("Tarayıcın masaüstü bildirimlerini desteklemiyor.");
+      return;
+    }
+    if (!desktopNotificationsEnabled) {
+      let perm = Notification.permission;
+      if (perm === "default") {
+        perm = await Notification.requestPermission();
+      }
+      if (perm !== "granted") {
+        showToast("Tarayıcı bildirim izni verilmedi.");
+        return;
+      }
+      setDesktopNotificationsEnabled(true);
+      try {
+        localStorage.setItem("satir_arasi_desktop_notifs_v1", "1");
+      } catch {}
+      showToast("Masaüstü bildirimleri açıldı!");
+    } else {
+      setDesktopNotificationsEnabled(false);
+      try {
+        localStorage.setItem("satir_arasi_desktop_notifs_v1", "0");
+      } catch {}
+      showToast("Masaüstü bildirimleri kapatıldı.");
+    }
+  };
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const unreadNotifs = notifications.filter((n) => !n.read).length;
+    const unreadMsgs = conversations.reduce((acc, c) => {
+      if (c.status === "REJECTED") return acc;
+      const lastMsg = c.messages[c.messages.length - 1];
+      if (!lastMsg || lastMsg.senderId === currentUser.id) return acc;
+      const readId = c.lastReadMsgIdByUser?.[currentUser.id];
+      return readId === lastMsg.id ? acc : acc + 1;
+    }, 0);
+    const total = unreadNotifs + unreadMsgs;
+    document.title = total > 0 ? `(${total}) Satır Arası` : "Satır Arası";
+  }, [notifications, conversations, currentUser.id]);
+
+  const lastNotifiedMsgIdRef = useRef<string>("");
+  useEffect(() => {
+    if (!desktopNotificationsEnabled || typeof window === "undefined" || typeof Notification === "undefined") {
+      return;
+    }
+    if (Notification.permission !== "granted") return;
+    let newest: { convId: string; id: string; sender: string; body: string; ts: number } | null = null;
+    for (const c of conversations) {
+      if (mutedConvIds.includes(c.id)) continue;
+      const last = c.messages[c.messages.length - 1];
+      if (!last || last.senderId === currentUser.id) continue;
+      const readId = c.lastReadMsgIdByUser?.[currentUser.id];
+      if (readId === last.id) continue;
+      const ts = last.createdAtMs || 0;
+      if (!newest || ts > newest.ts) {
+        const sender =
+          last.senderNickname ||
+          users.find((u) => u.id === last.senderId)?.nickname ||
+          "Yeni Mesaj";
+        newest = { convId: c.id, id: last.id, sender, body: last.body || "Mesaj gönderdi", ts };
+      }
+    }
+    if (newest && newest.id !== lastNotifiedMsgIdRef.current) {
+      lastNotifiedMsgIdRef.current = newest.id;
+      if (document.hidden || activeSection !== "CHAT" || activeConversationId !== newest.convId) {
+        try {
+          new Notification(`${newest.sender} · Satır Arası`, {
+            body: newest.body.slice(0, 120),
+            tag: `msg_${newest.convId}`,
+          });
+        } catch {}
+      }
+    }
+  }, [conversations, desktopNotificationsEnabled, mutedConvIds, currentUser.id, activeSection, activeConversationId]);
+
+  const markConversationRead = (convId: string, msgId: string) => {
+    if (!convId || !msgId || !currentUser.id || currentUser.id === "u_me") return;
+    setConversations((prev) => {
+      let changed = false;
+      const next = prev.map((c) => {
+        if (c.id !== convId) return c;
+        if (c.lastReadMsgIdByUser?.[currentUser.id] === msgId) return c;
+        changed = true;
+        return {
+          ...c,
+          lastReadMsgIdByUser: {
+            ...(c.lastReadMsgIdByUser || {}),
+            [currentUser.id]: msgId,
+          },
+        };
+      });
+      return changed ? next : prev;
+    });
+  };
+
   const toggleMessageReaction = (
     convId: string,
     msgId: string,
@@ -4967,7 +5107,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     showToast("Dinleme sırası temizlendi.");
   };
 
+  const isDjLockedForMe = (room: ListeningRoomState): boolean =>
+    !room.allowCollaborativeQueue &&
+    Boolean(room.hostUserId) &&
+    room.hostUserId !== "u_me" &&
+    room.hostUserId !== currentUser.id &&
+    !isAdmin;
+
   const playTrackInRoom = (track: TrackInfo) => {
+    const curRoom = getRoomForConv(resolveTargetRoomConvId());
+    if (isDjLockedForMe(curRoom)) {
+      showToast("Bu odada Sadece DJ Modu aktif; yalnızca oda sahibi şarkı değiştirebilir.");
+      return;
+    }
     stopGlobalTrack();
     stopProfileAudio();
     if (hasExternalEmbed(track.url, track.title, track.previewUrl)) {
@@ -5044,6 +5196,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   };
 
   const seekRoomTrack = (seconds: number) => {
+    const curRoom = getRoomForConv(resolveTargetRoomConvId());
+    if (isDjLockedForMe(curRoom)) {
+      showToast("Bu odada Sadece DJ Modu aktif.");
+      return;
+    }
     const safeSec = Math.max(0, Math.floor(seconds));
     updateRoomAndSync(
       (prev) => ({
@@ -5057,6 +5214,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   };
 
   const toggleRoomPlay = (currentSec?: number) => {
+    const curRoom = getRoomForConv(resolveTargetRoomConvId());
+    if (isDjLockedForMe(curRoom)) {
+      showToast("Bu odada Sadece DJ Modu aktif.");
+      return;
+    }
     updateRoomAndSync((prev) => {
       const next = !prev.isPlaying;
       if (next && prev.currentTrack) {
@@ -5102,14 +5264,31 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   };
 
   const toggleCollaborativeQueue = () => {
+    const curRoom = getRoomForConv(resolveTargetRoomConvId());
+    if (
+      curRoom.hostUserId &&
+      curRoom.hostUserId !== "u_me" &&
+      curRoom.hostUserId !== currentUser.id &&
+      !isAdmin
+    ) {
+      showToast("DJ Modu ayarını yalnızca oda sahibi değiştirebilir.");
+      return;
+    }
     updateRoomAndSync((prev) => {
       const next = !prev.allowCollaborativeQueue;
       showToast(
         next
-          ? "Ortak Sıra (Collaborative Queue) açıldı."
-          : "Sadece DJ kontrolüne geçildi."
+          ? "Ortak Sıra (Herkes Ekleyebilir) açıldı."
+          : "DJ Modu aktif: Artık sadece oda sahibi şarkı değiştirebilir."
       );
-      return { ...prev, allowCollaborativeQueue: next };
+      return {
+        ...prev,
+        hostUserId:
+          !prev.hostUserId || prev.hostUserId === "u_me"
+            ? currentUser.id
+            : prev.hostUserId,
+        allowCollaborativeQueue: next,
+      };
     });
   };
 
@@ -5279,6 +5458,37 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       showToast(`Geçme oyu verildi (${nextVotes.length}/${needed}).`);
     }
   };
+
+  useEffect(() => {
+    if (!isHydrated || isGuest || !currentUser.id || currentUser.id === "u_me") return;
+    const activeTrack =
+      effectiveJoinedRoomConvId && listeningRoom.isPlaying && listeningRoom.currentTrack
+        ? listeningRoom.currentTrack
+        : isGlobalPlaying && globalTrack
+        ? globalTrack
+        : null;
+    const nextTitle = activeTrack?.title || "";
+    const curTitle = currentUser.currentListeningTrack?.title || "";
+    if (nextTitle === curTitle) return;
+    updateCurrentUser({
+      currentListeningTrack: activeTrack
+        ? {
+            title: activeTrack.title,
+            artist: activeTrack.artist,
+            updatedAt: Date.now(),
+          }
+        : null,
+    });
+  }, [
+    isHydrated,
+    isGuest,
+    currentUser.id,
+    isGlobalPlaying,
+    globalTrack?.title,
+    effectiveJoinedRoomConvId,
+    listeningRoom.isPlaying,
+    listeningRoom.currentTrack?.title,
+  ]);
 
   const recSeqRef = useRef(0);
   const refreshRoomRecommendations = async () => {
@@ -5764,7 +5974,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setCommunityRooms((prev) =>
       prev.map((r) => {
         if (r.id !== roomId) return r;
-        if (r.ownerId !== currentUser.id && !isAdmin) return r;
+        const isMod = (r.moderatorIds || []).includes(currentUser.id);
+        if (r.ownerId !== currentUser.id && !isMod && !isAdmin) return r;
         const nextMode = r.mode === "VOICE" ? "TEXT" : "VOICE";
         showToast(
           nextMode === "VOICE"
@@ -5774,6 +5985,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return { ...r, mode: nextMode };
       })
     );
+    bumpLocalMutation();
   };
 
   const requestToSpeakInRoom = (roomId: string) => {
@@ -5831,8 +6043,112 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const deleteCommunityRoom = (roomId: string) => {
     markDeletedId(roomId);
     setCommunityRooms((prev) => prev.filter((r) => r.id !== roomId));
+    bumpLocalMutation();
     if (activeCommunityRoomId === roomId) setActiveCommunityRoomId(null);
-    showToast("Oda kapatıldı.");
+    showToast("Oda/sunucu kalıcı olarak silindi.");
+  };
+
+  const pinCommunityMessage = (
+    roomId: string,
+    pinned: { id: string; senderName: string; body: string } | null
+  ) => {
+    setCommunityRooms((prev) =>
+      prev.map((r) => {
+        if (r.id !== roomId) return r;
+        const isMod = (r.moderatorIds || []).includes(currentUser.id);
+        if (r.ownerId !== currentUser.id && !isMod && !isAdmin) return r;
+        return { ...r, pinnedMessage: pinned };
+      })
+    );
+    bumpLocalMutation();
+    showToast(pinned ? "Mesaj odaya sabitlendi." : "Sabitlenmiş mesaj kaldırıldı.");
+  };
+
+  const createCommunityPoll = (
+    roomId: string,
+    question: string,
+    options: string[]
+  ) => {
+    if (!requireAuthAction()) return;
+    const cleanQ = question.trim();
+    const cleanOpts = options.map((o) => o.trim()).filter(Boolean).slice(0, 6);
+    if (!cleanQ || cleanOpts.length < 2) {
+      showToast("Anket sorusu ve en az 2 seçenek girmelisin.");
+      return;
+    }
+    const now = Date.now();
+    const poll = {
+      id: `poll_${now}`,
+      question: cleanQ,
+      options: cleanOpts.map((text, idx) => ({
+        id: `opt_${now}_${idx}`,
+        text,
+        voterIds: [],
+      })),
+      creatorId: currentUser.id,
+      creatorName: currentUser.nickname,
+      createdAtMs: now,
+    };
+    setCommunityRooms((prev) =>
+      prev.map((r) =>
+        r.id === roomId ? { ...r, polls: [poll, ...(r.polls || [])] } : r
+      )
+    );
+    bumpLocalMutation();
+    showToast("Oda anketi oluşturuldu!");
+  };
+
+  const voteCommunityPoll = (roomId: string, pollId: string, optionId: string) => {
+    if (!requireAuthAction()) return;
+    setCommunityRooms((prev) =>
+      prev.map((r) => {
+        if (r.id !== roomId) return r;
+        return {
+          ...r,
+          polls: (r.polls || []).map((p) => {
+            if (p.id !== pollId) return p;
+            return {
+              ...p,
+              options: p.options.map((o) => {
+                const withoutMe = o.voterIds.filter((id) => id !== currentUser.id);
+                if (o.id === optionId && !o.voterIds.includes(currentUser.id)) {
+                  return { ...o, voterIds: [...withoutMe, currentUser.id] };
+                }
+                return { ...o, voterIds: withoutMe };
+              }),
+            };
+          }),
+        };
+      })
+    );
+    bumpLocalMutation();
+  };
+
+  const joinGroupByInvite = (convId: string): boolean => {
+    if (!requireAuthAction()) return false;
+    const target = conversations.find((c) => c.id === convId && c.isGroup);
+    if (!target) {
+      showToast("Grup bulunamadı veya henüz yüklenmedi.");
+      return false;
+    }
+    if (!target.memberIds?.includes(currentUser.id)) {
+      setConversations((prev) =>
+        prev.map((c) =>
+          c.id === convId
+            ? {
+                ...c,
+                memberIds: Array.from(
+                  new Set([...(c.memberIds || []), currentUser.id])
+                ),
+              }
+            : c
+        )
+      );
+      bumpLocalMutation();
+      showToast(`"${target.groupName || "Grup"}" sohbetine katıldın!`);
+    }
+    setActiveConversationId(convId);
+    return true;
   };
 
   return (
@@ -5923,6 +6239,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         grantRoomSpeaker,
         grantRoomScreenShare,
         deleteCommunityRoom,
+        pinCommunityMessage,
+        createCommunityPoll,
+        voteCommunityPoll,
+        joinGroupByInvite,
         themeMode,
         resolvedTheme,
         setThemeMode,
@@ -5963,6 +6283,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         onlineUserIds,
         updateBannerTheme,
         toggleLike,
+        votePostPoll,
         toggleSave,
         addComment,
         deleteComment,
@@ -6037,6 +6358,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         deleteChatMessage,
         pinChatMessage,
         toggleMessageReaction,
+        markConversationRead,
+        desktopNotificationsEnabled,
+        toggleDesktopNotifications,
         listeningRoom,
         joinedRoomConvId: effectiveJoinedRoomConvId,
         getRoomForConv,

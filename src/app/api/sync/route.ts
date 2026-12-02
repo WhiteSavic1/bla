@@ -71,6 +71,10 @@ function mergeConversations(
             : c.status || prev.status,
         pinnedMessage:
           c.pinnedMessage !== undefined ? c.pinnedMessage : prev.pinnedMessage,
+        lastReadMsgIdByUser: {
+          ...((prev.lastReadMsgIdByUser as Record<string, string>) || {}),
+          ...((c.lastReadMsgIdByUser as Record<string, string>) || {}),
+        },
         messages: mergedMsgs,
       });
     }

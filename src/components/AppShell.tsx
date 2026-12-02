@@ -86,7 +86,13 @@ export function AppShell() {
     feedScope === "FRIENDS"
       ? publicPosts.filter((p) => friendIds.includes(p.authorId))
       : publicPosts;
+  const focusedPostId =
+    activeSection === "FEED" && activeSubTab?.startsWith("post/")
+      ? activeSubTab.slice(5)
+      : null;
+
   const filteredPosts = scopedPosts.filter((p) => {
+    if (focusedPostId) return p.id === focusedPostId;
     const matchesMood =
       moodFilter === "ALL" || p.moodTags.includes(moodFilter);
     if (!matchesMood) return false;
@@ -174,6 +180,18 @@ export function AppShell() {
 
         {activeSection === "FEED" && (
           <main className="mx-auto w-full min-w-0 max-w-3xl px-3 sm:px-4 pt-18 pb-28 space-y-5">
+            {focusedPostId && (
+              <div className="flex items-center justify-between rounded-xl border border-indigo-500/30 bg-indigo-500/15 px-3.5 py-2 text-xs text-indigo-200">
+                <span>Paylaşılan gönderiye odaklanıldı</span>
+                <button
+                  type="button"
+                  onClick={() => setActiveSubTab(null)}
+                  className="rounded-lg bg-indigo-600 px-3 py-1 font-semibold text-white hover:bg-indigo-500"
+                >
+                  Tüm Akışı Göster
+                </button>
+              </div>
+            )}
             {/* Akış Sekmeleri: Genel | Arkadaşlar + Sıralama */}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="inline-flex items-center gap-1 rounded-xl border border-white/10 bg-[#151821]/90 p-1 backdrop-blur-md">

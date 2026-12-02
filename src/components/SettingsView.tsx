@@ -57,6 +57,8 @@ export function SettingsView() {
     setHideOnlineStatus,
     muteUiSounds,
     setMuteUiSounds,
+    desktopNotificationsEnabled,
+    toggleDesktopNotifications,
     mediaShortcuts,
     setMediaShortcuts,
     activeSubTab,
@@ -170,16 +172,24 @@ export function SettingsView() {
     }
   });
 
+  const persistRecentBgs = (list: string[]) => {
+    let candidate = [...list];
+    while (candidate.length > 0) {
+      try {
+        localStorage.setItem("satir_arasi_recent_bgs_v1", JSON.stringify(candidate));
+        return candidate;
+      } catch {
+        candidate = candidate.slice(0, candidate.length - 1);
+      }
+    }
+    return [];
+  };
+
   const saveRecentBackground = (url: string) => {
     if (!url) return;
     setRecentBackgrounds((prev) => {
       const next = [url, ...prev.filter((u) => u !== url)].slice(0, 8);
-      try {
-        localStorage.setItem("satir_arasi_recent_bgs_v1", JSON.stringify(next));
-      } catch {
-        // ignore storage quota
-      }
-      return next;
+      return persistRecentBgs(next);
     });
   };
 
@@ -220,9 +230,39 @@ export function SettingsView() {
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
-      if (typeof reader.result === "string") {
-        onLoad(reader.result);
-      }
+      if (typeof reader.result !== "string") return;
+      const rawUrl = reader.result;
+      const img = new window.Image();
+      img.onload = () => {
+        const maxDim = 1440;
+        let w = img.width;
+        let h = img.height;
+        if (w > maxDim || h > maxDim) {
+          if (w >= h) {
+            h = Math.round((h * maxDim) / w);
+            w = maxDim;
+          } else {
+            w = Math.round((w * maxDim) / h);
+            h = maxDim;
+          }
+        }
+        try {
+          const canvas = document.createElement("canvas");
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext("2d");
+          if (ctx) {
+            ctx.drawImage(img, 0, 0, w, h);
+            onLoad(canvas.toDataURL("image/jpeg", 0.78));
+            return;
+          }
+        } catch {
+          // fallback to raw
+        }
+        onLoad(rawUrl);
+      };
+      img.onerror = () => onLoad(rawUrl);
+      img.src = rawUrl;
     };
     reader.readAsDataURL(file);
   };
@@ -346,7 +386,7 @@ export function SettingsView() {
       <h1 className="text-2xl font-bold text-white">Ayarlar & Arşivim</h1>
 
       {/* Sekmeler */}
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-nowrap overflow-x-auto sm:flex-wrap gap-2 pb-1">
         {tabs.map((t) => (
           <button
             key={t.id}
@@ -363,7 +403,7 @@ export function SettingsView() {
               };
               setActiveSubTab(slugMap[t.id]);
             }}
-            className={`flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-medium transition ${
+            className={`flex shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-medium transition ${
               tab === t.id
                 ? "bg-indigo-600 text-white"
                 : "border border-white/10 bg-[#151821] text-gray-300 hover:bg-white/10"
@@ -998,6 +1038,22 @@ export function SettingsView() {
                 checked={muteUiSounds}
                 onChange={(e) => setMuteUiSounds(e.target.checked)}
                 className="h-4 w-4 accent-indigo-500"
+              />
+            </label>
+            <label className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#0F1115] px-4 py-3 text-xs cursor-pointer">
+              <div>
+                <div className="font-medium text-white">Masaüstü / Tarayıcı Bildirimleri</div>
+                <div className="text-[11px] text-gray-400">
+                  Başka bir sekmedeyken yeni mesaj geldiğinde tarayıcı bildirimi gösterir.
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={desktopNotificationsEnabled}
+                onChange={() => {
+                  toggleDesktopNotifications();
+                }}
+                className="h-4 w-4 accent-emerald-500"
               />
             </label>
           </div>

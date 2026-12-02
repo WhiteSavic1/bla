@@ -478,6 +478,15 @@ export function ProfileView() {
                   )}
                 </div>
                 <div className="text-xs text-gray-400">@{user.username}</div>
+                {user.currentListeningTrack?.title && (
+                  <div className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/15 px-3 py-1 text-[11px] font-medium text-emerald-200">
+                    <Music className="h-3 w-3 text-emerald-400 animate-pulse" />
+                    <span>
+                      Şu an dinliyor: <strong>{user.currentListeningTrack.title}</strong>
+                      {user.currentListeningTrack.artist ? ` — ${user.currentListeningTrack.artist}` : ""}
+                    </span>
+                  </div>
+                )}
                 <p className="mt-2.5 text-sm text-gray-300">{user.bio}</p>
 
                 <div className="mt-3 flex flex-wrap items-center gap-4 text-xs text-gray-300">

@@ -43,6 +43,9 @@ import {
   Bell,
   BellOff,
   Heart,
+  Link2,
+  Mic,
+  Square,
 } from "lucide-react";
 import { useApp } from "@/context/AppContext";
 import { AudioDeviceSelector } from "@/components/AudioDeviceSelector";
@@ -96,6 +99,7 @@ export function ChatAndRoomView() {
     deleteChatMessage,
     pinChatMessage,
     toggleMessageReaction,
+    markConversationRead,
     playGlobalTrack,
     openProfile,
     joinedRoomConvId,
@@ -140,7 +144,109 @@ export function ChatAndRoomView() {
     apiBaseUrl,
     isTrackFavorite,
     toggleFavoriteTrack,
+    activeSubTab,
+    setActiveSubTab,
+    joinGroupByInvite,
   } = useApp();
+
+  const [isRecordingVoice, setIsRecordingVoice] = useState(false);
+  const [voiceRecSeconds, setVoiceRecSeconds] = useState(0);
+  const mediaRecRef = useRef<MediaRecorder | null>(null);
+  const recChunksRef = useRef<Blob[]>([]);
+  const recTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  useEffect(() => {
+    if (!activeSubTab) return;
+    if (activeSubTab.startsWith("join/")) {
+      const targetConvId = activeSubTab.slice(5);
+      if (joinGroupByInvite(targetConvId)) {
+        setActiveSubTab(null);
+        setMobileTab("MESSAGES");
+      }
+      return;
+    }
+    if (activeSubTab.startsWith("room/")) {
+      const targetConvId = activeSubTab.slice(5);
+      const found = conversations.find((c) => c.id === targetConvId);
+      if (found) {
+        setActiveConversationId(found.id);
+        joinListeningRoom(found.id);
+        setActiveSubTab(null);
+        setMobileTab("ROOM");
+      }
+    }
+  }, [activeSubTab, conversations.length]);
+
+  const startVoiceNote = async () => {
+    if (!activeConv || isRecordingVoice) return;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mime = MediaRecorder.isTypeSupported("audio/webm")
+        ? "audio/webm"
+        : "audio/mp4";
+      const rec = new MediaRecorder(stream, { mimeType: mime });
+      recChunksRef.current = [];
+      rec.ondataavailable = (ev) => {
+        if (ev.data.size > 0) recChunksRef.current.push(ev.data);
+      };
+      rec.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+      };
+      mediaRecRef.current = rec;
+      rec.start();
+      setIsRecordingVoice(true);
+      setVoiceRecSeconds(0);
+      if (recTimerRef.current) clearInterval(recTimerRef.current);
+      recTimerRef.current = setInterval(() => {
+        setVoiceRecSeconds((s) => s + 1);
+      }, 1000);
+    } catch {
+      showToast("Sesli mesaj için mikrofon izni gerekli.");
+    }
+  };
+
+  const stopVoiceNote = (send: boolean) => {
+    const rec = mediaRecRef.current;
+    if (recTimerRef.current) clearInterval(recTimerRef.current);
+    recTimerRef.current = null;
+    setIsRecordingVoice(false);
+    if (!rec) return;
+    if (!send) {
+      rec.stop();
+      mediaRecRef.current = null;
+      return;
+    }
+    const targetConvId = activeConv?.id;
+    const dur = voiceRecSeconds;
+    rec.onstop = () => {
+      rec.stream.getTracks().forEach((t) => t.stop());
+      const blob = new Blob(recChunksRef.current, {
+        type: rec.mimeType || "audio/webm",
+      });
+      if (blob.size > 2 * 1024 * 1024) {
+        showToast("Sesli mesaj 2 MB sınırını aştı.");
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result !== "string" || !targetConvId) return;
+        sendChatMessage(
+          targetConvId,
+          `🎤 Sesli Mesaj (${formatSec(dur)})`,
+          undefined,
+          {
+            name: `Sesli_Mesaj_${dur}s.webm`,
+            mimeType: rec.mimeType || "audio/webm",
+            sizeBytes: blob.size,
+            dataUrl: reader.result,
+          }
+        );
+      };
+      reader.readAsDataURL(blob);
+    };
+    rec.stop();
+    mediaRecRef.current = null;
+  };
 
   const [activeCallsByConv, setActiveCallsByConv] = useState<
     Record<
@@ -774,6 +880,7 @@ export function ChatAndRoomView() {
     if (!activeConv || !isViewingActiveConvMessages) return;
     const last = activeConv.messages[activeConv.messages.length - 1];
     if (!last) return;
+    markConversationRead(activeConv.id, last.id);
     setSeenMsgMap((prev) => {
       if (prev[activeConv.id] === last.id) return prev;
       const next = { ...prev, [activeConv.id]: last.id };
@@ -827,7 +934,7 @@ export function ChatAndRoomView() {
   };
 
   return (
-    <div className="mx-auto max-w-[1440px] w-full px-3 sm:px-4 pt-14 pb-4 flex-1 min-h-0 flex flex-col">
+    <div className="mx-auto max-w-[1440px] w-full px-2.5 sm:px-4 pt-14 pb-20 md:pb-4 flex-1 min-h-0 flex flex-col overflow-x-hidden">
       {/* Mobil 3-Sekme Geçiş Çubuğu */}
       <div className="flex md:hidden items-center gap-1.5 mb-2.5 p-1 rounded-xl border border-white/10 bg-[#151821]/90 shrink-0">
         <button
@@ -1318,6 +1425,20 @@ export function ChatAndRoomView() {
                   >
                     <Search className="h-3.5 w-3.5" />
                   </button>
+                  {activeConv.isGroup && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const url = `${window.location.origin}/chat/join/${activeConv.id}`;
+                        navigator.clipboard?.writeText(url).catch(() => {});
+                        showToast("Grup davet linki kopyalandı!");
+                      }}
+                      title="Grup Davet Linki Kopyala"
+                      className="rounded-xl border border-white/10 bg-white/5 p-2 text-gray-300 hover:bg-white/10 hover:text-white transition"
+                    >
+                      <Link2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
@@ -1904,6 +2025,12 @@ export function ChatAndRoomView() {
                                   alt={m.attachment.name}
                                   className="max-h-48 rounded-xl border border-white/15 object-cover"
                                 />
+                              ) : m.attachment.mimeType.startsWith("audio/") ? (
+                                <audio
+                                  controls
+                                  src={m.attachment.dataUrl}
+                                  className="h-9 max-w-[240px]"
+                                />
                               ) : (
                                 <a
                                   href={m.attachment.dataUrl}
@@ -2005,10 +2132,33 @@ export function ChatAndRoomView() {
                             );
                           })()}
                           {!isGroupedWithNext && (
-                            <span className="text-[10px] text-gray-500">
-                              {(() => {
-                                void nowTick;
-                                return formatRelativeTime(m.createdAtMs, m.createdAt);
+                            <span className="inline-flex items-center gap-1 text-[10px] text-gray-500">
+                              <span>
+                                {(() => {
+                                  void nowTick;
+                                  return formatRelativeTime(m.createdAtMs, m.createdAt);
+                                })()}
+                              </span>
+                              {m.senderId === currentUser.id && (() => {
+                                const readEntries = Object.entries(
+                                  activeConv.lastReadMsgIdByUser || {}
+                                ).filter(([uid]) => uid !== currentUser.id);
+                                const isReadByOther = readEntries.some(([, rid]) => {
+                                  const rIdx = activeConv.messages.findIndex((x) => x.id === rid);
+                                  return rIdx >= idx;
+                                });
+                                return (
+                                  <span
+                                    title={isReadByOther ? "Okundu" : "Gönderildi"}
+                                    className={
+                                      isReadByOther
+                                        ? "font-bold text-emerald-400"
+                                        : "text-gray-500"
+                                    }
+                                  >
+                                    {isReadByOther ? "✓✓" : "✓"}
+                                  </span>
+                                );
                               })()}
                             </span>
                           )}
@@ -2222,25 +2372,61 @@ export function ChatAndRoomView() {
                     <Smile className="h-4 w-4" />
                   </button>
 
-                  <input
-                    type="text"
-                    value={msgText}
-                    onChange={(e) => {
-                      setMsgText(e.target.value);
-                      if (e.target.value.trim() && activeConv) {
-                        notifyTyping(activeConv.id);
-                      }
-                    }}
-                    onPaste={handleChatPaste}
-                    placeholder="Bir mesaj yaz veya GIF/fotoğraf yapıştır..."
-                    className="flex-1 rounded-xl border border-white/10 bg-[#0F1115] px-3.5 py-2 text-xs text-white placeholder-gray-500 focus:border-indigo-500 focus:outline-none"
-                  />
-                  <button
-                    type="submit"
-                    className="rounded-xl bg-indigo-600 p-2.5 text-white hover:bg-indigo-500"
-                  >
-                    <Send className="h-4 w-4" />
-                  </button>
+                  {isRecordingVoice ? (
+                    <div className="flex flex-1 items-center justify-between gap-2 rounded-xl border border-rose-500/40 bg-rose-950/30 px-3 py-1.5 text-xs">
+                      <span className="flex items-center gap-1.5 font-semibold text-rose-300">
+                        <span className="h-2 w-2 rounded-full bg-rose-500 animate-ping" />
+                        <span>Kaydediliyor · {formatSec(voiceRecSeconds)}</span>
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => stopVoiceNote(false)}
+                          className="rounded-lg bg-white/10 px-2.5 py-1 text-[11px] text-gray-200 hover:bg-white/20"
+                        >
+                          İptal
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => stopVoiceNote(true)}
+                          className="flex items-center gap-1 rounded-lg bg-emerald-500 px-2.5 py-1 text-[11px] font-semibold text-black hover:bg-emerald-400"
+                        >
+                          <Square className="h-3 w-3 fill-current" />
+                          <span>Gönder</span>
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={startVoiceNote}
+                        title="Sesli Mesaj Kaydet"
+                        className="rounded-xl border border-white/10 bg-[#0F1115] p-2.5 text-gray-300 hover:bg-white/10 hover:text-emerald-300 transition"
+                      >
+                        <Mic className="h-4 w-4" />
+                      </button>
+                      <input
+                        type="text"
+                        value={msgText}
+                        onChange={(e) => {
+                          setMsgText(e.target.value);
+                          if (e.target.value.trim() && activeConv) {
+                            notifyTyping(activeConv.id);
+                          }
+                        }}
+                        onPaste={handleChatPaste}
+                        placeholder="Bir mesaj yaz veya GIF/fotoğraf yapıştır..."
+                        className="flex-1 rounded-xl border border-white/10 bg-[#0F1115] px-3.5 py-2 text-xs text-white placeholder-gray-500 focus:border-indigo-500 focus:outline-none"
+                      />
+                      <button
+                        type="submit"
+                        className="rounded-xl bg-indigo-600 p-2.5 text-white hover:bg-indigo-500"
+                      >
+                        <Send className="h-4 w-4" />
+                      </button>
+                    </>
+                  )}
                 </div>
               </form>
             </>
@@ -2427,6 +2613,22 @@ export function ChatAndRoomView() {
               </div>
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
+              {(joinedRoomConvId || activeConv?.id) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const targetCid = joinedRoomConvId || activeConv?.id;
+                    if (!targetCid || typeof window === "undefined") return;
+                    const url = `${window.location.origin}/chat/room/${targetCid}`;
+                    navigator.clipboard?.writeText(url).catch(() => {});
+                    showToast("Dinleme odası davet linki kopyalandı!");
+                  }}
+                  title="Dinleme Odası Davet Linki Kopyala"
+                  className="rounded-lg bg-white/5 p-1.5 text-gray-300 hover:bg-white/10 hover:text-white transition"
+                >
+                  <Link2 className="h-3.5 w-3.5" />
+                </button>
+              )}
               {listeningRoom.currentTrack && (
                 <button
                   type="button"

@@ -80,6 +80,9 @@ export function CreatePostModal() {
   const [previewTime, setPreviewTime] = useState(0);
   const [previewDuration, setPreviewDuration] = useState(30);
   const [previewVolume, setPreviewVolume] = useState(75);
+  const [includePoll, setIncludePoll] = useState(false);
+  const [pollQuestion, setPollQuestion] = useState("");
+  const [pollOptionsText, setPollOptionsText] = useState("Evet\nHayır");
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
   const previewYtRef = useRef<HTMLIFrameElement | null>(null);
 
@@ -203,7 +206,31 @@ export function CreatePostModal() {
               endSec: parseSecInput(trackEndInput),
             }
           : undefined,
+      poll:
+        includePoll &&
+        pollQuestion.trim() &&
+        pollOptionsText
+          .split("\n")
+          .map((o) => o.trim())
+          .filter(Boolean).length >= 2
+          ? {
+              question: pollQuestion.trim(),
+              options: pollOptionsText
+                .split("\n")
+                .map((o) => o.trim())
+                .filter(Boolean)
+                .slice(0, 6)
+                .map((text, idx) => ({
+                  id: `popt_${Date.now()}_${idx}`,
+                  text,
+                  voterIds: [],
+                })),
+            }
+          : undefined,
     });
+    setIncludePoll(false);
+    setPollQuestion("");
+    setPollOptionsText("Evet\nHayır");
     setTitle("");
     resetContent("");
     setBookTitle("");
@@ -675,6 +702,39 @@ export function CreatePostModal() {
                       })()}
                   </div>
                 )}
+              </div>
+            )}
+          </div>
+
+          {/* Opsiyonel Anket Ekleme */}
+          <div className="rounded-xl border border-white/10 bg-[#0F1115] p-3.5 space-y-2.5">
+            <label className="flex items-center justify-between cursor-pointer">
+              <span className="text-xs font-medium text-amber-300">
+                📊 Gönderiye Anket Ekle
+              </span>
+              <input
+                type="checkbox"
+                checked={includePoll}
+                onChange={(e) => setIncludePoll(e.target.checked)}
+                className="h-4 w-4 accent-amber-500"
+              />
+            </label>
+            {includePoll && (
+              <div className="space-y-2 pt-1">
+                <input
+                  type="text"
+                  value={pollQuestion}
+                  onChange={(e) => setPollQuestion(e.target.value)}
+                  placeholder="Anket sorusu..."
+                  className="w-full rounded-lg border border-white/10 bg-[#151821] px-3 py-2 text-xs text-white focus:outline-none"
+                />
+                <textarea
+                  rows={2}
+                  value={pollOptionsText}
+                  onChange={(e) => setPollOptionsText(e.target.value)}
+                  placeholder="Her satıra bir seçenek yaz (en az 2, en fazla 6)..."
+                  className="w-full rounded-lg border border-white/10 bg-[#151821] px-3 py-2 text-xs text-white focus:outline-none"
+                />
               </div>
             )}
           </div>

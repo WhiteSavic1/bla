@@ -2,9 +2,12 @@
 
 import React, { useState } from "react";
 import {
+  ArrowLeft,
+  BarChart3,
   Flag,
   Globe,
   Hand,
+  Link2,
   Lock,
   LogOut,
   MessageSquare,
@@ -12,7 +15,9 @@ import {
   MicOff,
   Monitor,
   Phone,
+  Pin,
   Plus,
+  Search,
   Send,
   ShieldBan,
   Trash2,
@@ -44,6 +49,10 @@ export function CommunitiesView() {
     grantRoomSpeaker,
     grantRoomScreenShare,
     deleteCommunityRoom,
+    pinCommunityMessage,
+    createCommunityPoll,
+    voteCommunityPoll,
+    onlineUserIds,
     submitReport,
     toggleBlockUser,
     blockedUserIds,
@@ -51,14 +60,36 @@ export function CommunitiesView() {
     openProfile,
     activeSubTab,
     setActiveSubTab,
+    showToast,
+    requestConfirm,
   } = useApp();
 
   const [filterKind, setFilterKind] = useState<"ALL" | "COMMUNITY" | "TEMP_ROOM">("ALL");
+  const [roomSearch, setRoomSearch] = useState("");
+  const [showMembers, setShowMembers] = useState(false);
+  const [showPollCreator, setShowPollCreator] = useState(false);
+  const [pollQuestion, setPollQuestion] = useState("");
+  const [pollOptionsText, setPollOptionsText] = useState("Evet\nHayır");
   React.useEffect(() => {
+    if (activeSubTab?.startsWith("room/")) {
+      const targetId = activeSubTab.slice(5);
+      const found = communityRooms.find((r) => r.id === targetId);
+      if (found) {
+        if (found.memberIds.includes(currentUser.id) || isAdmin) {
+          setActiveCommunityRoomId(found.id);
+        } else if (found.access === "PASSCODE") {
+          setPasscodePromptRoom(found);
+          setPasscodeInput("");
+        } else {
+          joinCommunityRoom(found.id);
+        }
+      }
+      return;
+    }
     if (activeSubTab === "servers") setFilterKind("COMMUNITY");
     else if (activeSubTab === "rooms") setFilterKind("TEMP_ROOM");
     else setFilterKind("ALL");
-  }, [activeSubTab]);
+  }, [activeSubTab, communityRooms.length]);
   const [showCreate, setShowCreate] = useState(false);
   const [kind, setKind] = useState<"COMMUNITY" | "TEMP_ROOM">("TEMP_ROOM");
   const [name, setName] = useState("");
@@ -79,9 +110,37 @@ export function CommunitiesView() {
   const canCreate = userLevel >= requiredLevel || isAdmin;
 
   const activeRoom = communityRooms.find((r) => r.id === activeCommunityRoomId) || null;
-  const visibleRooms = communityRooms.filter(
-    (r) => filterKind === "ALL" || r.kind === filterKind
-  );
+  const searchNorm = roomSearch.trim().toLocaleLowerCase("tr-TR");
+  const visibleRooms = communityRooms.filter((r) => {
+    const matchesKind = filterKind === "ALL" || r.kind === filterKind;
+    if (!matchesKind) return false;
+    if (!searchNorm) return true;
+    return (
+      r.name.toLocaleLowerCase("tr-TR").includes(searchNorm) ||
+      (r.description || "").toLocaleLowerCase("tr-TR").includes(searchNorm) ||
+      r.ownerNickname.toLocaleLowerCase("tr-TR").includes(searchNorm)
+    );
+  });
+
+  const copyRoomLink = (room: CommunityRoom) => {
+    if (typeof window === "undefined") return;
+    const url = `${window.location.origin}/communities/room/${room.id}`;
+    navigator.clipboard?.writeText(url).catch(() => {});
+    showToast(`"${room.name}" bağlantısı kopyalandı!`);
+  };
+
+  const confirmDeleteRoom = (room: CommunityRoom) => {
+    const label = room.kind === "COMMUNITY" ? "topluluk sunucusunu" : "geçici odayı";
+    requestConfirm({
+      title: room.kind === "COMMUNITY" ? "Sunucuyu Sil" : "Odayı Sil",
+      message: `"${room.name}" ${label} kalıcı olarak silmek istediğine emin misin?`,
+      confirmLabel: "Evet, Sil",
+      onConfirm: () => {
+        deleteCommunityRoom(room.id);
+        setActiveSubTab(null);
+      },
+    });
+  };
 
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
@@ -357,38 +416,50 @@ export function CommunitiesView() {
         </form>
       )}
 
-      {/* Filtre Sekmeleri */}
-      <div className="flex items-center gap-2">
-        {(
-          [
-            { id: "ALL", label: "Tümü" },
-            { id: "TEMP_ROOM", label: "Açık / Geçici Odalar" },
-            { id: "COMMUNITY", label: "Topluluk Sunucuları" },
-          ] as const
-        ).map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            onClick={() => {
-              setFilterKind(t.id);
-              setActiveSubTab(
-                t.id === "COMMUNITY" ? "servers" : t.id === "TEMP_ROOM" ? "rooms" : null
-              );
-            }}
-            className={`rounded-xl px-3.5 py-1.5 text-xs font-medium transition ${
-              filterKind === t.id
-                ? "bg-indigo-600 text-white"
-                : "border border-white/10 bg-[#151821] text-gray-300 hover:bg-white/5"
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
+      {/* Filtre Sekmeleri & Oda Arama */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          {(
+            [
+              { id: "ALL", label: "Tümü" },
+              { id: "TEMP_ROOM", label: "Açık / Geçici Odalar" },
+              { id: "COMMUNITY", label: "Topluluk Sunucuları" },
+            ] as const
+          ).map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => {
+                setFilterKind(t.id);
+                setActiveSubTab(
+                  t.id === "COMMUNITY" ? "servers" : t.id === "TEMP_ROOM" ? "rooms" : null
+                );
+              }}
+              className={`rounded-xl px-3.5 py-1.5 text-xs font-medium transition ${
+                filterKind === t.id
+                  ? "bg-indigo-600 text-white"
+                  : "border border-white/10 bg-[#151821] text-gray-300 hover:bg-white/5"
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+        <div className="relative w-full sm:w-64">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-500" />
+          <input
+            type="text"
+            value={roomSearch}
+            onChange={(e) => setRoomSearch(e.target.value)}
+            placeholder="Oda veya sunucu adıyla ara..."
+            className="w-full rounded-xl border border-white/10 bg-[#151821] pl-8 pr-3 py-1.5 text-xs text-white placeholder-gray-500 focus:border-indigo-500 focus:outline-none"
+          />
+        </div>
       </div>
 
       {/* Ana Alan: Oda Listesi + Aktif Oda */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        <div className="lg:col-span-5 space-y-2.5">
+        <div className={`${activeRoom ? "hidden lg:block" : "block"} lg:col-span-5 space-y-2.5`}>
           {visibleRooms.length === 0 ? (
             <div className="rounded-2xl border border-white/10 bg-[#151821]/80 p-6 text-center text-xs text-gray-400">
               Henüz açık bir oda veya topluluk yok. İlk odayı sen açabilirsin!
@@ -445,34 +516,57 @@ export function CommunitiesView() {
                       </span>
                     </span>
                   </div>
-                  <div className="flex items-center justify-between gap-2 pt-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                     <span className="text-[10px] text-gray-500">
                       Kurucu: {room.ownerNickname}
                     </span>
-                    {isJoined ? (
+                    <div className="flex items-center gap-1.5">
                       <button
                         type="button"
-                        onClick={() => setActiveCommunityRoomId(room.id)}
-                        className="rounded-lg bg-emerald-500/20 px-3 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/30"
+                        onClick={() => copyRoomLink(room)}
+                        title="Özel Oda Linkini Kopyala"
+                        className="rounded-lg bg-white/5 p-1.5 text-gray-300 hover:bg-white/15 hover:text-white"
                       >
-                        Odaya Gir
+                        <Link2 className="h-3.5 w-3.5" />
                       </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (room.access === "PASSCODE" && !isAdmin) {
-                            setPasscodePromptRoom(room);
-                            setPasscodeInput("");
-                          } else {
-                            joinCommunityRoom(room.id);
-                          }
-                        }}
-                        className="rounded-lg bg-indigo-600 px-3 py-1 text-[11px] font-semibold text-white hover:bg-indigo-500"
-                      >
-                        Katıl
-                      </button>
-                    )}
+                      {(room.ownerId === currentUser.id || isAdmin) && (
+                        <button
+                          type="button"
+                          onClick={() => confirmDeleteRoom(room)}
+                          title={room.kind === "COMMUNITY" ? "Sunucuyu Sil" : "Odayı Sil"}
+                          className="rounded-lg bg-rose-500/15 p-1.5 text-rose-300 hover:bg-rose-500/30"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                      {isJoined ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveCommunityRoomId(room.id);
+                            setActiveSubTab(`room/${room.id}`);
+                          }}
+                          className="rounded-lg bg-emerald-500/20 px-3 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/30"
+                        >
+                          Odaya Gir
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (room.access === "PASSCODE" && !isAdmin) {
+                              setPasscodePromptRoom(room);
+                              setPasscodeInput("");
+                            } else if (joinCommunityRoom(room.id)) {
+                              setActiveSubTab(`room/${room.id}`);
+                            }
+                          }}
+                          className="rounded-lg bg-indigo-600 px-3 py-1 text-[11px] font-semibold text-white hover:bg-indigo-500"
+                        >
+                          Katıl
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
               );
@@ -481,28 +575,76 @@ export function CommunitiesView() {
         </div>
 
         {/* Sağ: Aktif Oda Sohbeti & Sesli İzin Yönetimi */}
-        <div className="lg:col-span-7">
+        <div className={`${activeRoom ? "block" : "hidden lg:block"} lg:col-span-7`}>
           {!activeRoom ? (
             <div className="flex h-96 items-center justify-center rounded-2xl border border-white/10 bg-[#151821]/70 p-6 text-center text-xs text-gray-400">
               Sohbet etmek veya sesli odaya katılmak için soldan bir oda seçin.
             </div>
           ) : (
-            <div className="flex h-[560px] flex-col rounded-2xl border border-white/10 bg-[#151821]/95 overflow-hidden">
+            <div className="flex h-[calc(100dvh-13rem)] min-h-[420px] max-h-[620px] flex-col rounded-2xl border border-white/10 bg-[#151821]/95 overflow-hidden">
               {/* Oda Üst Çubuk */}
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-4 py-3">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h2 className="text-sm font-bold text-white">{activeRoom.name}</h2>
-                    <span className="rounded bg-white/10 px-2 py-0.5 text-[10px] text-gray-300">
-                      {activeRoom.mode === "VOICE" ? "Sesli + Chat" : "Sadece Chat"}
-                    </span>
-                  </div>
-                  <div className="text-[11px] text-gray-400">
-                    {activeRoom.memberIds.length} kişi odada
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-3 sm:px-4 py-3">
+                <div className="flex items-center gap-2 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveCommunityRoomId(null);
+                      setActiveSubTab(null);
+                    }}
+                    className="lg:hidden rounded-lg bg-white/10 p-1.5 text-gray-200 hover:bg-white/20 shrink-0"
+                    title="Odalara Dön"
+                  >
+                    <ArrowLeft className="h-4 w-4" />
+                  </button>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h2 className="truncate text-sm font-bold text-white">{activeRoom.name}</h2>
+                      <span className="rounded bg-white/10 px-2 py-0.5 text-[10px] text-gray-300 shrink-0">
+                        {activeRoom.mode === "VOICE" ? "Sesli + Chat" : "Sadece Chat"}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-gray-400">
+                      {activeRoom.memberIds.length} kişi odada
+                    </div>
                   </div>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowMembers((v) => !v)}
+                    title="Odadaki Üyeler"
+                    className={`flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] transition ${
+                      showMembers
+                        ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-200"
+                        : "border-white/10 bg-white/5 text-gray-200 hover:bg-white/15"
+                    }`}
+                  >
+                    <Users className="h-3.5 w-3.5" />
+                    <span>{activeRoom.memberIds.length}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowPollCreator((v) => !v)}
+                    title="Oda İçi Anket Aç"
+                    className={`flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] transition ${
+                      showPollCreator
+                        ? "border-amber-500/40 bg-amber-500/15 text-amber-200"
+                        : "border-white/10 bg-white/5 text-gray-200 hover:bg-white/15"
+                    }`}
+                  >
+                    <BarChart3 className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">Anket</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => copyRoomLink(activeRoom)}
+                    title="Özel Oda Linkini Kopyala"
+                    className="flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2.5 py-1.5 text-[11px] text-gray-200 hover:bg-white/15"
+                  >
+                    <Link2 className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">Linki Kopyala</span>
+                  </button>
                   {(activeRoom.ownerId === currentUser.id ||
                     (activeRoom.moderatorIds || []).includes(currentUser.id) ||
                     isAdmin) &&
@@ -515,7 +657,9 @@ export function CommunitiesView() {
                         Topluluk Ayarları
                       </button>
                     )}
-                  {(activeRoom.ownerId === currentUser.id || isAdmin) && (
+                  {(activeRoom.ownerId === currentUser.id ||
+                    (activeRoom.moderatorIds || []).includes(currentUser.id) ||
+                    isAdmin) && (
                     <button
                       type="button"
                       onClick={() => toggleCommunityRoomMode(activeRoom.id)}
@@ -547,11 +691,11 @@ export function CommunitiesView() {
                   {activeRoom.ownerId === currentUser.id || isAdmin ? (
                     <button
                       type="button"
-                      onClick={() => deleteCommunityRoom(activeRoom.id)}
+                      onClick={() => confirmDeleteRoom(activeRoom)}
                       className="flex items-center gap-1 rounded-lg bg-rose-500/20 px-2.5 py-1.5 text-[11px] text-rose-300 hover:bg-rose-500/30"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
-                      <span>Kapat</span>
+                      <span>{activeRoom.kind === "COMMUNITY" ? "Sunucuyu Sil" : "Odayı Sil"}</span>
                     </button>
                   ) : (
                     <button
@@ -734,8 +878,170 @@ export function CommunitiesView() {
                 </div>
               )}
 
-              {/* Mesajlar */}
+              {/* Üye Listesi */}
+              {showMembers && (
+                <div className="border-b border-white/10 bg-[#0F1115]/90 px-4 py-2.5 flex flex-wrap gap-1.5">
+                  {activeRoom.memberIds.map((mid) => {
+                    const mu = users.find((u) => u.id === mid);
+                    const isOwner = mid === activeRoom.ownerId;
+                    const isMod = (activeRoom.moderatorIds || []).includes(mid);
+                    const isOn = onlineUserIds.includes(mid);
+                    return (
+                      <button
+                        key={mid}
+                        type="button"
+                        onClick={() => openProfile(mid)}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-2.5 py-1 text-[11px] text-gray-200 hover:bg-white/10"
+                      >
+                        <span
+                          className={`h-1.5 w-1.5 rounded-full ${
+                            isOn ? "bg-emerald-400" : "bg-gray-500"
+                          }`}
+                        />
+                        <span>{mu?.nickname || "Üye"}</span>
+                        {isOwner && (
+                          <span className="text-[9px] font-semibold text-amber-300">Kurucu</span>
+                        )}
+                        {!isOwner && isMod && (
+                          <span className="text-[9px] font-semibold text-indigo-300">Yönetici</span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Hızlı Anket Oluşturucu */}
+              {showPollCreator && (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    createCommunityPoll(
+                      activeRoom.id,
+                      pollQuestion,
+                      pollOptionsText.split("\n")
+                    );
+                    setPollQuestion("");
+                    setShowPollCreator(false);
+                  }}
+                  className="border-b border-amber-500/20 bg-amber-950/15 px-4 py-3 space-y-2"
+                >
+                  <input
+                    type="text"
+                    value={pollQuestion}
+                    onChange={(e) => setPollQuestion(e.target.value)}
+                    placeholder="Anket sorusu yaz..."
+                    className="w-full rounded-lg border border-white/10 bg-[#0F1115] px-3 py-1.5 text-xs text-white focus:outline-none"
+                  />
+                  <textarea
+                    rows={2}
+                    value={pollOptionsText}
+                    onChange={(e) => setPollOptionsText(e.target.value)}
+                    placeholder="Her satıra bir seçenek..."
+                    className="w-full rounded-lg border border-white/10 bg-[#0F1115] px-3 py-1.5 text-xs text-white focus:outline-none"
+                  />
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowPollCreator(false)}
+                      className="rounded-lg px-3 py-1 text-[11px] text-gray-400 hover:text-white"
+                    >
+                      İptal
+                    </button>
+                    <button
+                      type="submit"
+                      className="rounded-lg bg-amber-500 px-3 py-1 text-[11px] font-semibold text-black hover:bg-amber-400"
+                    >
+                      Anketi Başlat
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {/* Sabitlenmiş Mesaj */}
+              {activeRoom.pinnedMessage && (
+                <div className="flex items-center justify-between gap-2 border-b border-indigo-500/25 bg-indigo-950/30 px-4 py-2 text-[11px]">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Pin className="h-3.5 w-3.5 text-indigo-300 shrink-0" />
+                    <span className="font-semibold text-indigo-200 shrink-0">
+                      {activeRoom.pinnedMessage.senderName}:
+                    </span>
+                    <span className="truncate text-gray-200">
+                      {activeRoom.pinnedMessage.body}
+                    </span>
+                  </div>
+                  {(activeRoom.ownerId === currentUser.id ||
+                    (activeRoom.moderatorIds || []).includes(currentUser.id) ||
+                    isAdmin) && (
+                    <button
+                      type="button"
+                      onClick={() => pinCommunityMessage(activeRoom.id, null)}
+                      className="text-gray-400 hover:text-white shrink-0"
+                      title="Sabitlemeyi Kaldır"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* Mesajlar ve Aktif Anketler */}
               <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
+                {(activeRoom.polls || []).map((poll) => {
+                  const totalVotes = poll.options.reduce(
+                    (acc, o) => acc + o.voterIds.length,
+                    0
+                  );
+                  return (
+                    <div
+                      key={poll.id}
+                      className="rounded-xl border border-amber-500/25 bg-amber-950/15 p-3 space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-amber-200">
+                          📊 {poll.question}
+                        </span>
+                        <span className="text-[10px] text-gray-400">
+                          {totalVotes} oy · {poll.creatorName}
+                        </span>
+                      </div>
+                      <div className="space-y-1.5">
+                        {poll.options.map((opt) => {
+                          const voted = opt.voterIds.includes(currentUser.id);
+                          const pct =
+                            totalVotes > 0
+                              ? Math.round((opt.voterIds.length / totalVotes) * 100)
+                              : 0;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() =>
+                                voteCommunityPoll(activeRoom.id, poll.id, opt.id)
+                              }
+                              className={`relative w-full overflow-hidden rounded-lg border px-3 py-1.5 text-left text-xs transition ${
+                                voted
+                                  ? "border-amber-400/60 bg-amber-500/20 text-white"
+                                  : "border-white/10 bg-[#0F1115] text-gray-200 hover:border-white/25"
+                              }`}
+                            >
+                              <div
+                                className="absolute inset-y-0 left-0 bg-amber-500/20 transition-all"
+                                style={{ width: `${pct}%` }}
+                              />
+                              <div className="relative flex items-center justify-between gap-2">
+                                <span>{opt.text}</span>
+                                <span className="text-[10px] tabular-nums text-amber-200">
+                                  %{pct} ({opt.voterIds.length})
+                                </span>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
                 {activeRoom.messages
                   .filter((m) => !blockedUserIds.includes(m.senderId))
                   .map((m) => {
@@ -755,6 +1061,24 @@ export function CommunitiesView() {
                             {sender?.nickname || m.senderNickname || "Kullanıcı"}
                           </button>
                           <span>· {m.createdAt}</span>
+                          {(activeRoom.ownerId === currentUser.id ||
+                            (activeRoom.moderatorIds || []).includes(currentUser.id) ||
+                            isAdmin) && (
+                            <button
+                              type="button"
+                              title="Mesajı Sabitle"
+                              onClick={() =>
+                                pinCommunityMessage(activeRoom.id, {
+                                  id: m.id,
+                                  senderName: sender?.nickname || m.senderNickname || "Kullanıcı",
+                                  body: m.body,
+                                })
+                              }
+                              className="text-gray-500 hover:text-indigo-300"
+                            >
+                              <Pin className="h-3 w-3" />
+                            </button>
+                          )}
                           {!isMe && (
                             <>
                               <button

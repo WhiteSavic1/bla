@@ -20,6 +20,7 @@ import {
   Maximize2,
   Check,
   Headphones,
+  Link2,
 } from "lucide-react";
 import { FontStyle, HighlightColor, Post, UserProfile } from "@/types/persona";
 import { useApp } from "@/context/AppContext";
@@ -126,6 +127,7 @@ export function PostCard({ post }: { post: Post }) {
     closeFriendIds,
     openProfile,
     toggleLike,
+    votePostPoll,
     toggleSave,
     addComment,
     deleteComment,
@@ -545,6 +547,55 @@ export function PostCard({ post }: { post: Post }) {
         </div>
       )}
 
+      {post.poll && (() => {
+        const totalVotes = post.poll.options.reduce(
+          (acc, o) => acc + o.voterIds.length,
+          0
+        );
+        return (
+          <div className="mt-4 rounded-xl border border-amber-500/25 bg-amber-950/15 p-3.5 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-amber-200">
+                📊 {post.poll.question}
+              </span>
+              <span className="text-[10px] text-gray-400">{totalVotes} oy</span>
+            </div>
+            <div className="space-y-1.5">
+              {post.poll.options.map((opt) => {
+                const voted = opt.voterIds.includes(currentUser.id);
+                const pct =
+                  totalVotes > 0
+                    ? Math.round((opt.voterIds.length / totalVotes) * 100)
+                    : 0;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => votePostPoll(post.id, opt.id)}
+                    className={`relative w-full overflow-hidden rounded-lg border px-3 py-1.5 text-left text-xs transition ${
+                      voted
+                        ? "border-amber-400/60 bg-amber-500/20 text-white"
+                        : "border-white/10 bg-[#0F1115] text-gray-200 hover:border-white/25"
+                    }`}
+                  >
+                    <div
+                      className="absolute inset-y-0 left-0 bg-amber-500/20 transition-all"
+                      style={{ width: `${pct}%` }}
+                    />
+                    <div className="relative flex items-center justify-between gap-2">
+                      <span>{opt.text}</span>
+                      <span className="text-[10px] tabular-nums text-amber-200">
+                        %{pct} ({opt.voterIds.length})
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })()}
+
       {post.moodTags.length > 0 && (
         <div className="mt-4 flex flex-wrap gap-1.5">
           {post.moodTags.map((tag) => (
@@ -603,6 +654,20 @@ export function PostCard({ post }: { post: Post }) {
               className={`h-4 w-4 ${isSaved ? "fill-current" : ""}`}
             />
             <span>{isSaved ? "Kaydedildi" : "Kaydet"}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (typeof window === "undefined") return;
+              const url = `${window.location.origin}/home/post/${post.id}`;
+              navigator.clipboard?.writeText(url).catch(() => {});
+              showToast("Gönderi bağlantısı kopyalandı!");
+            }}
+            title="Gönderi Bağlantısını Kopyala"
+            className="flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs text-gray-400 transition hover:bg-white/5 hover:text-white"
+          >
+            <Link2 className="h-3.5 w-3.5" />
           </button>
 
           {/* Repost Butonu (2. tıklamada geri çeker) */}
