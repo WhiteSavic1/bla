@@ -1498,12 +1498,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         fetchKeys(secondaryRotation[idx]);
       }
     };
-    const intervalMs = activeSection === "CHAT" ? 12000 : 18000;
+    const intervalMs = activeSection === "CHAT" ? 20000 : 30000;
     const interval = setInterval(loadRemote, intervalMs);
-    const onFocus = () => fetchKeys([...primaryKeys, ...secondaryKeys]);
+    let lastFocusSyncAt = 0;
+    const onFocus = () => {
+      if (Date.now() - lastFocusSyncAt < 8000) return;
+      lastFocusSyncAt = Date.now();
+      fetchKeys(primaryKeys);
+    };
     const onVisibility = () => {
       if (typeof document !== "undefined" && !document.hidden) {
-        fetchKeys([...primaryKeys, ...secondaryKeys]);
+        if (Date.now() - lastFocusSyncAt < 8000) return;
+        lastFocusSyncAt = Date.now();
+        fetchKeys(primaryKeys);
       }
     };
     window.addEventListener("focus", onFocus);

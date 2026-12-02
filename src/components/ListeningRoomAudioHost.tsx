@@ -99,6 +99,7 @@ export function ListeningRoomAudioHost() {
     }
     let active = true;
     const poll = async () => {
+      if (typeof document !== "undefined" && document.hidden) return;
       try {
         const res = await fetch(
           `${apiBaseUrl}/api/call?userId=${encodeURIComponent(
@@ -132,7 +133,7 @@ export function ListeningRoomAudioHost() {
       }
     };
     poll();
-    const t = setInterval(poll, 2400);
+    const t = setInterval(poll, 6000);
     return () => {
       active = false;
       clearInterval(t);

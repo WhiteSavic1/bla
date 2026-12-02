@@ -110,6 +110,10 @@ export async function createDenoisedMicPipeline(
     return rms > 1e-5 ? 20 * Math.log10(rms) : -90;
   };
 
+  // Tek kanallı (mono) mikrofon işleme: stereo 2x yerine 1x CPU yükü!
+  const monoSplitter = ctx.createChannelSplitter(1);
+  src.connect(monoSplitter);
+
   try {
     const mod = await import("@sapphi-red/web-noise-suppressor");
     try {
@@ -118,7 +122,7 @@ export async function createDenoisedMicPipeline(
         ctx.audioWorklet.addModule("/worklets/gtcrn/workletProcessor.js"),
       ]);
       gtcrnNode = new mod.GtcrnWorkletNode(ctx, {
-        maxChannels: 2,
+        maxChannels: 1,
         wasmBinary,
       });
     } catch {
@@ -131,7 +135,7 @@ export async function createDenoisedMicPipeline(
         ctx.audioWorklet.addModule("/worklets/rnnoise/workletProcessor.js"),
       ]);
       rnnoiseNode = new mod.RnnoiseWorkletNode(ctx, {
-        maxChannels: 2,
+        maxChannels: 1,
         wasmBinary,
       });
     } catch {
@@ -141,6 +145,9 @@ export async function createDenoisedMicPipeline(
     try {
       await ctx.audioWorklet.addModule("/worklets/declicker/workletProcessor.js");
       declickerNode = new AudioWorkletNode(ctx, "@satir-arasi/declicker", {
+        numberOfInputs: 1,
+        numberOfOutputs: 1,
+        outputChannelCount: [1],
         processorOptions: {
           aggressive: initialMode === "AGGRESSIVE",
           thresholdDb: initialSensitivityDb,
@@ -154,11 +161,11 @@ export async function createDenoisedMicPipeline(
   }
 
   // Dry dalı (Kapalı mod için kesintisiz geçiş)
-  src.connect(dryGain);
+  monoSplitter.connect(dryGain);
   dryGain.connect(dest);
 
   // Çift katmanlı yapay zeka dalı: Ham ses -> GTCRN -> (Agresifte + RNNoise) -> 20ms Öngörülü Declicker -> Filtreler
-  const stage1Out: AudioNode = gtcrnNode ? (src.connect(gtcrnNode), gtcrnNode) : src;
+  const stage1Out: AudioNode = gtcrnNode ? (monoSplitter.connect(gtcrnNode), gtcrnNode) : monoSplitter;
 
   if (rnnoiseNode) {
     stage1Out.connect(rnnoiseNode);

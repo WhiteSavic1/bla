@@ -1501,10 +1501,10 @@ export function VoiceCallPanel() {
       Array.from(peersRef.current.values()).filter((p) => p.connected).length <
         (remoteCall?.participants?.length ?? 1) - 1;
     const pollMs = !isInCall
-      ? 2200
+      ? 5000
       : hasPendingPeers || !peerConnected
-      ? 350
-      : 1800;
+      ? 600
+      : 3200;
     const t = setInterval(poll, pollMs);
     return () => {
       active = false;
@@ -1853,6 +1853,7 @@ export function VoiceCallPanel() {
     }
     let active = true;
     const pollViewed = async () => {
+      if (typeof document !== "undefined" && document.hidden) return;
       try {
         const res = await fetch(
           `${callApi}?convId=${encodeURIComponent(viewedConvId)}`,
@@ -1869,7 +1870,7 @@ export function VoiceCallPanel() {
       }
     };
     pollViewed();
-    const t = setInterval(pollViewed, 1200);
+    const t = setInterval(pollViewed, 4500);
     return () => {
       active = false;
       clearInterval(t);

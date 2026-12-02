@@ -260,19 +260,25 @@ export function ChatAndRoomView() {
     >
   >({});
 
+  const convIdsKey = React.useMemo(
+    () =>
+      conversations
+        .map((c) => c.id)
+        .filter(Boolean)
+        .slice(0, 100)
+        .join(","),
+    [conversations]
+  );
+
   useEffect(() => {
     if (!currentUser?.id) return;
     let cancelled = false;
     const pollCalls = async () => {
+      if (typeof document !== "undefined" && document.hidden) return;
       try {
-        const ids = conversations
-          .map((c) => c.id)
-          .filter(Boolean)
-          .slice(0, 100)
-          .join(",");
         const res = await fetch(
           `${apiBaseUrl}/api/call?convIds=${encodeURIComponent(
-            ids
+            convIdsKey
           )}&userId=${encodeURIComponent(currentUser.id)}`,
           { cache: "no-store" }
         );
@@ -304,12 +310,12 @@ export function ChatAndRoomView() {
       }
     };
     pollCalls();
-    const timer = setInterval(pollCalls, 3000);
+    const timer = setInterval(pollCalls, 7000);
     return () => {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [apiBaseUrl, currentUser?.id, conversations]);
+  }, [apiBaseUrl, currentUser?.id, convIdsKey]);
 
   const [msgText, setMsgText] = useState("");
   const [showTrackSender, setShowTrackSender] = useState(false);
