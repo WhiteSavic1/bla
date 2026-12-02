@@ -76,12 +76,12 @@ export async function createDenoisedMicPipeline(
   // Çıkış temizlik filtreleri (Yapay zeka modellerinden SONRA uygulanır ki modeller ham spektrumu net görsün)
   const postHighpass = ctx.createBiquadFilter();
   postHighpass.type = "highpass";
-  postHighpass.frequency.value = initialMode === "AGGRESSIVE" ? 110 : 80;
+  postHighpass.frequency.value = initialMode === "AGGRESSIVE" ? 85 : 75;
   postHighpass.Q.value = 0.707;
 
   const postLowpass = ctx.createBiquadFilter();
   postLowpass.type = "lowpass";
-  postLowpass.frequency.value = initialMode === "AGGRESSIVE" ? 7200 : 12000;
+  postLowpass.frequency.value = initialMode === "AGGRESSIVE" ? 11500 : 14000;
   postLowpass.Q.value = 0.707;
 
   const analyser = ctx.createAnalyser();
@@ -202,8 +202,8 @@ export async function createDenoisedMicPipeline(
         rnnoiseStageGain.gain.value = isAggr ? 1 : 0;
         singleStageGain.gain.value = isAggr ? 0 : 1;
       }
-      postHighpass.frequency.value = isAggr ? 110 : 80;
-      postLowpass.frequency.value = isAggr ? 7200 : 12000;
+      postHighpass.frequency.value = isAggr ? 85 : 75;
+      postLowpass.frequency.value = isAggr ? 11500 : 14000;
       declickerNode?.port.postMessage({
         aggressive: isAggr,
         thresholdDb,
