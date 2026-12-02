@@ -838,9 +838,8 @@ export function VoiceCallPanel() {
           audio: {
             ...(targetDeviceId ? { deviceId: { exact: targetDeviceId } } : {}),
             echoCancellation: true,
-            noiseSuppression: noiseSuppressionModeRef.current !== "OFF",
-            autoGainControl: true,
-            voiceIsolation: true,
+            noiseSuppression: false,
+            autoGainControl: false,
           } as MediaTrackConstraints,
           video: false,
         });
@@ -848,8 +847,8 @@ export function VoiceCallPanel() {
         rawStream = await navigator.mediaDevices.getUserMedia({
           audio: {
             echoCancellation: true,
-            noiseSuppression: noiseSuppressionModeRef.current !== "OFF",
-            autoGainControl: true,
+            noiseSuppression: false,
+            autoGainControl: false,
           },
           video: false,
         });

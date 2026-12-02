@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
+  Download,
   Headphones,
   Mic,
   RefreshCw,
@@ -73,9 +74,9 @@ export function AudioDeviceSelector({
       const raw = await navigator.mediaDevices.getUserMedia({
         audio: {
           ...(audioInputDeviceId ? { deviceId: { exact: audioInputDeviceId } } : {}),
-          echoCancellation: true,
-          noiseSuppression: noiseSuppressionMode !== "OFF",
-          autoGainControl: true,
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
         },
         video: false,
       });
@@ -324,7 +325,7 @@ export function AudioDeviceSelector({
           <div className="space-y-1.5 border-t border-white/10 pt-2">
             <div className="flex items-center gap-1.5 text-[11px] font-medium text-gray-300">
               <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
-              <span>AI Gürültü Engelleme (RNNoise)</span>
+              <span>Çift AI Gürültü &amp; Tık Kesici (GTCRN + RNNoise)</span>
             </div>
             <div className="grid grid-cols-3 gap-1">
               {(
@@ -395,6 +396,15 @@ export function AudioDeviceSelector({
                 ? "Mikrofon Testini Durdur"
                 : "Mikrofonu Test Et (Kendini Dinle)"}
             </button>
+            <a
+              href="/indir"
+              target="_blank"
+              rel="noreferrer"
+              className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/15 py-1.5 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/25 transition"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>OBS Eklentisi &amp; Masaüstü Uygulamasını İndir</span>
+            </a>
             <p className="flex items-start gap-1 text-[10px] leading-snug text-gray-400">
               <Volume2 className="h-3 w-3 shrink-0 mt-0.5 text-gray-500" />
               <span>

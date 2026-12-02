@@ -72,37 +72,32 @@ export async function createDenoisedMicPipeline(
   }
 
   const src = ctx.createMediaStreamSource(rawStream);
-  const highpass = ctx.createBiquadFilter();
-  highpass.type = "highpass";
-  highpass.frequency.value = initialMode === "AGGRESSIVE" ? 115 : 75;
-  highpass.Q.value = 0.7;
 
-  // Fare/klavye tıkırtılarının yoğun olduğu 4.8 kHz bandını yumuşat
-  const clickNotch = ctx.createBiquadFilter();
-  clickNotch.type = "peaking";
-  clickNotch.frequency.value = 4800;
-  clickNotch.Q.value = 1.4;
-  clickNotch.gain.value = initialMode === "AGGRESSIVE" ? -6 : 0;
+  // Çıkış temizlik filtreleri (Yapay zeka modellerinden SONRA uygulanır ki modeller ham spektrumu net görsün)
+  const postHighpass = ctx.createBiquadFilter();
+  postHighpass.type = "highpass";
+  postHighpass.frequency.value = initialMode === "AGGRESSIVE" ? 110 : 80;
+  postHighpass.Q.value = 0.707;
 
-  // Cızırtıyı yükselten kompresör ve EQ boost kaldırıldı; sadece temiz kesim
-  const lowpass = ctx.createBiquadFilter();
-  lowpass.type = "lowpass";
-  lowpass.frequency.value = initialMode === "AGGRESSIVE" ? 6500 : 12500;
-  lowpass.Q.value = 0.7;
+  const postLowpass = ctx.createBiquadFilter();
+  postLowpass.type = "lowpass";
+  postLowpass.frequency.value = initialMode === "AGGRESSIVE" ? 7200 : 12000;
+  postLowpass.Q.value = 0.707;
 
   const analyser = ctx.createAnalyser();
   analyser.fftSize = 256;
-  const gateGain = ctx.createGain();
-  gateGain.gain.value = 1;
 
   const dryGain = ctx.createGain();
   const wetGain = ctx.createGain();
+  const rnnoiseStageGain = ctx.createGain();
+  const singleStageGain = ctx.createGain();
+  const neuralSum = ctx.createGain();
   const dest = ctx.createMediaStreamDestination();
 
-  let denoiserNode: GtcrnWorkletNodeType | RnnoiseWorkletNodeType | null = null;
-  let currentMode: NoiseSuppressionMode = initialMode;
+  let gtcrnNode: GtcrnWorkletNodeType | null = null;
+  let rnnoiseNode: RnnoiseWorkletNodeType | null = null;
+  let declickerNode: AudioWorkletNode | null = null;
   let thresholdDb = initialSensitivityDb;
-  let lastOpenAt = Date.now();
   const tdBuf = new Float32Array(analyser.fftSize);
 
   const measureDb = (): number => {
@@ -122,82 +117,71 @@ export async function createDenoisedMicPipeline(
         getGtcrnWasm(),
         ctx.audioWorklet.addModule("/worklets/gtcrn/workletProcessor.js"),
       ]);
-      denoiserNode = new mod.GtcrnWorkletNode(ctx, {
+      gtcrnNode = new mod.GtcrnWorkletNode(ctx, {
         maxChannels: 2,
         wasmBinary,
       });
     } catch {
+      gtcrnNode = null;
+    }
+
+    try {
       const [wasmBinary] = await Promise.all([
         getRnnoiseWasm(),
         ctx.audioWorklet.addModule("/worklets/rnnoise/workletProcessor.js"),
       ]);
-      denoiserNode = new mod.RnnoiseWorkletNode(ctx, {
+      rnnoiseNode = new mod.RnnoiseWorkletNode(ctx, {
         maxChannels: 2,
         wasmBinary,
       });
+    } catch {
+      rnnoiseNode = null;
     }
 
-    src.connect(dryGain);
-    dryGain.connect(dest);
-
-    src.connect(highpass);
-    highpass.connect(clickNotch);
-    clickNotch.connect(lowpass);
-    lowpass.connect(denoiserNode);
-    denoiserNode.connect(analyser);
-    denoiserNode.connect(gateGain);
-    gateGain.connect(wetGain);
-    wetGain.connect(dest);
+    try {
+      await ctx.audioWorklet.addModule("/worklets/declicker/workletProcessor.js");
+      declickerNode = new AudioWorkletNode(ctx, "@satir-arasi/declicker", {
+        processorOptions: {
+          aggressive: initialMode === "AGGRESSIVE",
+          thresholdDb: initialSensitivityDb,
+        },
+      });
+    } catch {
+      declickerNode = null;
+    }
   } catch {
-    src.connect(dryGain);
-    dryGain.connect(dest);
-
-    src.connect(highpass);
-    highpass.connect(clickNotch);
-    clickNotch.connect(lowpass);
-    lowpass.connect(analyser);
-    lowpass.connect(gateGain);
-    gateGain.connect(wetGain);
-    wetGain.connect(dest);
+    // fallback if worklets unavailable
   }
 
-  // Ani fare/klavye tıkırtılarını (5-20ms) bastırmak için ardışık konuşma çerçevesi gerekir
-  let hotFrames = 0;
-  const gateTimer = setInterval(() => {
-    if (currentMode === "OFF") {
-      gateGain.gain.value = 1;
-      hotFrames = 0;
-      return;
-    }
-    const effectiveThreshold =
-      thresholdDb <= -78
-        ? currentMode === "AGGRESSIVE"
-          ? -58
-          : -90
-        : thresholdDb;
-    if (effectiveThreshold <= -78) {
-      gateGain.gain.value = 1;
-      hotFrames = 0;
-      return;
-    }
-    const db = measureDb();
-    const now = Date.now();
-    if (db >= effectiveThreshold) {
-      hotFrames += 1;
-      if (hotFrames >= 2 || db >= effectiveThreshold + 14) {
-        lastOpenAt = now;
-        gateGain.gain.setTargetAtTime(1, ctx.currentTime, 0.012);
-      }
-    } else {
-      hotFrames = 0;
-      if (now - lastOpenAt > 240) {
-        gateGain.gain.setTargetAtTime(0.02, ctx.currentTime, 0.04);
-      }
-    }
-  }, 15);
+  // Dry dalı (Kapalı mod için kesintisiz geçiş)
+  src.connect(dryGain);
+  dryGain.connect(dest);
+
+  // Çift katmanlı yapay zeka dalı: Ham ses -> GTCRN -> (Agresifte + RNNoise) -> 20ms Öngörülü Declicker -> Filtreler
+  const stage1Out: AudioNode = gtcrnNode ? (src.connect(gtcrnNode), gtcrnNode) : src;
+
+  if (rnnoiseNode) {
+    stage1Out.connect(rnnoiseNode);
+    rnnoiseNode.connect(rnnoiseStageGain);
+    rnnoiseStageGain.connect(neuralSum);
+
+    stage1Out.connect(singleStageGain);
+    singleStageGain.connect(neuralSum);
+  } else {
+    stage1Out.connect(neuralSum);
+  }
+
+  const afterDeclick: AudioNode = declickerNode
+    ? (neuralSum.connect(declickerNode), declickerNode)
+    : neuralSum;
+
+  afterDeclick.connect(postHighpass);
+  postHighpass.connect(postLowpass);
+  postLowpass.connect(analyser);
+  postLowpass.connect(wetGain);
+  wetGain.connect(dest);
 
   const applyMode = (mode: NoiseSuppressionMode) => {
-    currentMode = mode;
     if (ctx.state === "suspended") {
       ctx.resume().catch(() => {});
     }
@@ -211,11 +195,19 @@ export async function createDenoisedMicPipeline(
       dryGain.gain.value = 1;
       wetGain.gain.value = 0;
     } else {
-      highpass.frequency.value = mode === "AGGRESSIVE" ? 115 : 75;
-      clickNotch.gain.value = mode === "AGGRESSIVE" ? -6 : 0;
-      lowpass.frequency.value = mode === "AGGRESSIVE" ? 6500 : 12500;
       dryGain.gain.value = 0;
       wetGain.gain.value = 1;
+      const isAggr = mode === "AGGRESSIVE";
+      if (rnnoiseNode) {
+        rnnoiseStageGain.gain.value = isAggr ? 1 : 0;
+        singleStageGain.gain.value = isAggr ? 0 : 1;
+      }
+      postHighpass.frequency.value = isAggr ? 110 : 80;
+      postLowpass.frequency.value = isAggr ? 7200 : 12000;
+      declickerNode?.port.postMessage({
+        aggressive: isAggr,
+        thresholdDb,
+      });
     }
   };
 
@@ -227,15 +219,19 @@ export async function createDenoisedMicPipeline(
     setMode: applyMode,
     setSensitivityDb: (db: number) => {
       thresholdDb = db;
+      declickerNode?.port.postMessage({ thresholdDb: db });
     },
     getLevelDb: measureDb,
     destroy: () => {
-      clearInterval(gateTimer);
       try {
-        denoiserNode?.destroy();
-      } catch {
-        // ignore
-      }
+        gtcrnNode?.destroy();
+      } catch {}
+      try {
+        rnnoiseNode?.destroy();
+      } catch {}
+      try {
+        declickerNode?.disconnect();
+      } catch {}
       ctx.close().catch(() => {});
     },
   };
